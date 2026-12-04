@@ -100,3 +100,8 @@
 # 连接器注册时从 GitHub 下载厂商技能归档（codeload.github.com）。
 - id: upstream-skills
   disabled: true
+
+# Web 插件管理弹窗打开时向 registry.npmjs.org / registry.npmmirror.com 发起的测速探测。
+- id: ui-plugin-manager
+  config:
+    registryProbeEnabled: false

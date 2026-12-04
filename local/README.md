@@ -10,6 +10,7 @@
 |---|---|
 | DeepSeek 模型接入 | `dsh-base` 删除 `llm-deepseek`、`llm-deepseek-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek`、`web-search-deepseek`、`web-deepseek-api`；`dsh-headless` 删除对应的禁用行 |
 | 默认模型 | `agent-default-model` 与 `dsh-acp-app` 指向 `llm-pi-ai` 自带的无密钥路由 `local`（`http://127.0.0.1:8080/v1`）；profile 自己的 `providers` 字典会整体替换它 |
+| 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`，并将 `ui-plugin-manager` 的 `registryProbeEnabled` 设为 `false`（关闭打开安装弹窗时的 npm/npmmirror 测速探测）；`dsh-sdk-minimal` 删除 `deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek` |
 | 反馈 | `dsh-base` 删除 `command-feedback`（`/feedback`），`dsh-web-app` 删除 `message-feedback` 与 `ui-message-feedback`（消息点赞/点踩）：上游的反馈会触发 OTel 整段会话上传，在本 fork 中没有接收方 |
 | 网页工具 | `dsh-base` 删除 `web`、`web-fetch-http`、`tool-web`；`standard`、`ptc`、`cordis` 预设删除 `tool-web`；模型没有 `web_search` / `web_fetch` |
 | Web 界面 | `dsh-web-app` 删除 `ui-settings-account`、`ui-account-notifications`、`ui-settings-session-log`、`ui-settings-web-search`、`ui-brand-official` |
@@ -18,7 +19,7 @@
 
 预设中只要有一个插件无法启动，整个预设就无效，新建会话会以 `agentPreset/invalid` 失败。自定义预设（例如复制自 `standard` 的模式）在 fork 合并上游后需要对照新的 `presets/standard.patch.yml` 同步。
 
-未改动：包名（`@deepseek-ai/dsh-*`）、默认数据目录 `~/.dsh`（本地启动器覆盖为 `~/.personal-agent`）、Python SDK 专用的独立组合包 `dsh-sdk-minimal`、桌面版（Electron）。桌面版的更新源只在官方 CI 打包时注入，从本 fork 构建的版本没有更新源。依赖 DeepSeek 行或官方文案的上游测试与录制快照未更新。
+未改动：包名（`@deepseek-ai/dsh-*`）、默认数据目录 `~/.dsh`（本地启动器覆盖为 `~/.personal-agent`）、桌面版（Electron）。桌面版的更新源只在官方 CI 打包时注入，从本 fork 构建的版本没有更新源。依赖 DeepSeek 行或官方文案的上游测试与录制快照未更新。
 
 ## 启动器与常驻服务
 
