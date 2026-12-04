@@ -21,6 +21,7 @@ import {
   QuestionPrompt,
   ResumePicker,
   Status,
+  statusLabel,
   StreamView,
   WorkPanel,
 } from './views.tsx'
@@ -227,7 +228,13 @@ export function App({ engine, version, background, history, onHistory, onExit }:
       {state.verbose && !picking && state.stream === null && (
         <DetailPanel items={state.done} maxRows={dynamicBudget} maxCols={termCols} />
       )}
-      {state.busy && state.approval === null && state.question === null && <Status startedAt={state.turnStartedAt} outputTokens={state.outputTokens} />}
+      {state.busy && state.approval === null && state.question === null && (
+        <Status
+          startedAt={state.turnStartedAt}
+          outputTokens={state.outputTokens}
+          label={statusLabel(state.live, state.stream)}
+        />
+      )}
       {state.approval !== null && <ApprovalPrompt approval={state.approval} selected={choice} />}
       {state.resumeChoices !== null && <ResumePicker choices={state.resumeChoices} selected={choice} />}
       {state.modelChoices !== null && (

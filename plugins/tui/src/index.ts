@@ -168,7 +168,7 @@ export function apply(ctx: Context): void {
       onHistory: remember,
       onExit: quit,
     }),
-    { exitOnCtrlC: false, patchConsole: false },
+    { exitOnCtrlC: false, patchConsole: false, incrementalRendering: true, maxFps: 60 },
   )
   ctx.effect(() => () => {
     instance.unmount()

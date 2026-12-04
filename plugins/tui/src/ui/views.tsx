@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type { ContextUsage, GoalBanner, InboxEntry, Item, JobSummary, ModelChoice, PendingApproval, ResumeChoice } from '../engine.ts'
-import { markCells, type MarkCell } from '../mark.ts'
+import { markCells, parseHex, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
 import { displayWidth, Inline, Markdown } from './markdown.tsx'
 
@@ -153,17 +153,17 @@ function toolTitle(name: string): string {
   return TOOL_NAMES[name] ?? name
 }
 
-const SPINNER = ['◜', '◠', '◝', '◞', '◡', '◟']
+const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 
 /**
- * A rotating arc that advances while mounted.
- * @param props.color - arc colour.
+ * A smooth Braille spinner that advances while mounted.
+ * @param props.color - spinner colour.
  * @returns the current frame.
  */
 export function Spinner({ color }: { color: string }): ReactNode {
   const [frame, setFrame] = useState(0)
   useEffect(() => {
-    const timer = setInterval(() => { setFrame(value => (value + 1) % SPINNER.length) }, 100)
+    const timer = setInterval(() => { setFrame(value => (value + 1) % SPINNER.length) }, 80)
     return () => { clearInterval(timer) }
   }, [])
   return <Text color={color}>{SPINNER[frame]}</Text>
@@ -295,8 +295,6 @@ export function ItemView({ item, verbose = false }: { item: Item; verbose?: bool
   }
 }
 
-const VERBS = ['Irradiating', 'Capturing neutrons', 'Splitting nuclei', 'Tracing the beam', 'Thinking', 'Scattering', 'Focusing']
-
 /**
  * Format a token count compactly.
  * @param count - tokens.
@@ -306,20 +304,75 @@ function tokens(count: number): string {
   return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`
 }
 
-/** The working line shown while a turn runs. */
-export function Status({ startedAt, outputTokens }: { startedAt: number | null; outputTokens: number }): ReactNode {
+/** Format elapsed seconds cleanly (`12s`, `2m 07s`). */
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins}m ${String(secs).padStart(2, '0')}s`
+}
+
+/** Resolve a concise, formal status label for the current agent activity. */
+export function statusLabel(
+  live: readonly Item[],
+  stream: { readonly text: string; readonly reasoning: string } | null,
+): string {
+  const runningTools = live.filter((item): item is Extract<Item, { kind: 'tool' }> => item.kind === 'tool')
+  if (runningTools.length === 1) return `Running ${toolTitle(runningTools[0]!.name)}…`
+  if (runningTools.length > 1) return `Running ${runningTools.length} tools…`
+  if (stream !== null && stream.text.trim() !== '') return 'Responding…'
+  if (stream !== null && stream.reasoning.trim() !== '') return 'Thinking…'
+  return 'Working…'
+}
+
+const SHIMMER_BASE = parseHex(theme.cell) ?? [129, 161, 193]
+const SHIMMER_PEAK = parseHex(theme.strong) ?? [236, 239, 244]
+
+function shimmerHex(intensity: number): string {
+  const t = Math.max(0, Math.min(1, intensity))
+  const r = Math.round(SHIMMER_BASE[0] + (SHIMMER_PEAK[0] - SHIMMER_BASE[0]) * t)
+  const g = Math.round(SHIMMER_BASE[1] + (SHIMMER_PEAK[1] - SHIMMER_BASE[1]) * t)
+  const b = Math.round(SHIMMER_BASE[2] + (SHIMMER_PEAK[2] - SHIMMER_BASE[2]) * t)
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
+}
+
+/** The working status line shown while a turn runs: smooth Braille spinner + continuous RGB shimmer. */
+export function Status({ startedAt, outputTokens, label = 'Working…' }: {
+  startedAt: number | null
+  outputTokens: number
+  label?: string
+}): ReactNode {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    const timer = setInterval(() => { setNow(Date.now()) }, 30)
     return () => { clearInterval(timer) }
   }, [])
-  const elapsed = startedAt === null ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000))
-  const verb = VERBS[Math.floor(elapsed / 6) % VERBS.length]
+  const baseTime = startedAt ?? now
+  const elapsedMs = Math.max(0, now - baseTime)
+  const elapsed = Math.floor(elapsedMs / 1000)
+  const chars = [...label]
+  // Continuous wall-clock sweep (~1.2s across the label, ~0.45s calm pause) with raised-cosine falloff.
+  const sweepMs = 1200
+  const pauseMs = 450
+  const phase = (elapsedMs % (sweepMs + pauseMs)) / sweepMs
+  const pos = phase <= 1 ? -2.8 + phase * (chars.length + 5.6) : -10
+  const halfWidth = 2.8
   return (
     <Box marginTop={1}>
-      <Spinner color={theme.beam} />
-      <Text color={theme.beam}> {verb}…</Text>
-      <Text color={theme.dim}>  ({elapsed}s{outputTokens > 0 ? ` · ↓ ${tokens(outputTokens)} tokens` : ''} · esc to interrupt)</Text>
+      <Text color={theme.beam}>{SPINNER[Math.floor(elapsedMs / 80) % SPINNER.length]} </Text>
+      <Text>
+        {chars.map((char, index) => {
+          const d = (index - pos) / halfWidth
+          const intensity = Math.abs(d) < 1 ? 0.5 * (1 + Math.cos(Math.PI * d)) : 0
+          return <Text key={index} color={intensity > 0.02 ? shimmerHex(intensity) : theme.cell}>{char}</Text>
+        })}
+      </Text>
+      <Text color={theme.dim}>
+        {'  '}
+        {formatElapsed(elapsed)}
+        {outputTokens > 0 ? ` · ↓ ${tokens(outputTokens)} tokens` : ''}
+        {' · esc to cancel'}
+      </Text>
     </Box>
   )
 }

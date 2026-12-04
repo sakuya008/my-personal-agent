@@ -1,7 +1,7 @@
 {
   "name": "my-personal-agent-tui",
   "description": "Terminal UI for my personal agent: an interactive Ink front end installed into a dsh profile as a plugin bundle",
-  "version": "0.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "exports": {

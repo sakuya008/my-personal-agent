@@ -1367,7 +1367,7 @@ export class TuiEngine {
     setTimeout(() => {
       this.notifyScheduled = false
       this.emit()
-    }, 33)
+    }, 16)
   }
 
   private emit(): void {
