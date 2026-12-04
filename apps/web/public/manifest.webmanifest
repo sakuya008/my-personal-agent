@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "my personal agent",
+  "short_name": "Agent",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

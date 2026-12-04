@@ -149,12 +149,6 @@
 
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
-    - id: ui-settings-account
-      name: '@deepseek-ai/dsh-client-ui-settings-account'
-
-    - id: ui-account-notifications
-      name: '@deepseek-ai/dsh-client-ui-account-notifications'
-
     - id: settings-controller
       name: '@deepseek-ai/dsh-api-settings-controller'
 
@@ -371,8 +365,12 @@
     - id: ui-settings
       name: '@deepseek-ai/dsh-client-ui-settings'
 
+    # Pre-acknowledges the upstream preview notice (WELCOME_NOTICE_VERSION in
+    # dsh-client-ui-settings-models) so new profiles open without it.
     - id: ui-settings-general
       name: '@deepseek-ai/dsh-client-ui-settings-general'
+      config:
+        welcomeNoticeVersion: 2026-09-28.1
 
     - id: remote-connection
       name: '@deepseek-ai/dsh-client-remote-connection'
@@ -402,10 +400,6 @@
 
     - id: ui-chat
       name: '@deepseek-ai/dsh-client-ui-chat'
-
-    # Official occupants for the sidebar brand slots and the home whale frame layer.
-    - id: ui-brand-official
-      name: '@deepseek-ai/dsh-client-ui-brand-official'
 
     - id: ui-attachment
       name: '@deepseek-ai/dsh-client-ui-attachment'
@@ -526,9 +520,6 @@
     - id: entry-customization
       name: '@deepseek-ai/dsh-client-ui-entry-customization'
 
-    - id: ui-settings-session-log
-      name: '@deepseek-ai/dsh-client-ui-settings-session-log'
-
     # The official settings pages: one companion package per host-plane
     # namespace, each registering its page into the Plugins page while the
     # Host serves the namespace.
@@ -540,9 +531,6 @@
 
     - id: ui-settings-subagent
       name: '@deepseek-ai/dsh-client-ui-settings-subagent'
-
-    - id: ui-settings-web-search
-      name: '@deepseek-ai/dsh-client-ui-settings-web-search'
 
     # Plan control: the composer plan seat over the plan projection + /plan channel.
     - id: ui-plan
@@ -665,9 +653,6 @@
   disabled: true
 
 - id: tool-todo
-  disabled: true
-
-- id: tool-web
   disabled: true
 
 # The preset selection registry. The shipped preset declarations follow as

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# my personal agent: run this checkout's dsh CLI from source (the same launch as `pnpm dsh`)
+# against its own data directory. Linked as ~/.local/bin/dsh and used by my-personal-agent.service.
+set -euo pipefail
+
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+# Pinned to the Node version the checkout's native addons were installed with.
+node="$HOME/.local/share/mise/installs/node/26.14.0/bin/node"
+
+export DSH_HOME="${DSH_HOME:-$HOME/.personal-agent}"
+export DSH_TELEMETRY_DISABLED=1
+# tsx reads tsconfig from the working directory; workspace imports need the repository's paths.
+export TSX_TSCONFIG_PATH="$repo/tsconfig.json"
+
+exec "$node" --import "file://$repo/node_modules/tsx/dist/esm/index.mjs" "$repo/apps/cli/src/bin.ts" "$@"
