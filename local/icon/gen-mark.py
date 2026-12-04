@@ -48,7 +48,7 @@ def ray(s0, s1, n, w):
     a, b = at(s0, n), at(s1, n)
     p1, p2 = (a[0] + N[0] * r, a[1] + N[1] * r), (b[0] + N[0] * r, b[1] + N[1] * r)
     p3, p4 = (b[0] - N[0] * r, b[1] - N[1] * r), (a[0] - N[0] * r, a[1] - N[1] * r)
-    return f"M{f(p1)}L{f(p2)}A{r:.3f} {r:.3f} 0 0 1 {f(p3)}L{f(p4)}A{r:.3f} {r:.3f} 0 0 1 {f(p1)}Z"
+    return f"M{f(p1)}L{f(p2)}A{r:.3f} {r:.3f} 0 0 0 {f(p3)}L{f(p4)}A{r:.3f} {r:.3f} 0 0 0 {f(p1)}Z"
 
 
 cell = "".join(half_disc(R_CELL, s) + half_disc(R_NUC, s) for s in (1, -1))

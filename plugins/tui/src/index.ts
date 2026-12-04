@@ -20,6 +20,7 @@ import { render } from 'ink'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { TuiEngine, type StartOptions } from './engine.ts'
+import { terminalBackground } from './theme.ts'
 import { App } from './ui/App.tsx'
 
 /** Stable Cordis plugin name. */
@@ -28,7 +29,7 @@ export const name = 'tui-app'
 /** Core services required before the first Agent can be created. */
 export const inject = ['agentDefaultModel', 'agents', 'sessions']
 
-const USAGE = `Usage: dsh tui [--continue | --resume <session-id>]
+const USAGE = `Usage: zzx [--continue | --resume <session-id>]
 
 Interactive terminal UI for my personal agent.
 
@@ -109,7 +110,7 @@ export function apply(ctx: Context): void {
   try {
     options = parseArgs(ctx.get('cmdlineArgs')?.get() ?? [])
   } catch (error: unknown) {
-    process.stderr.write(`dsh tui: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.stderr.write(`zzx: ${error instanceof Error ? error.message : String(error)}\n`)
     exit(2)
     return
   }
@@ -119,7 +120,7 @@ export function apply(ctx: Context): void {
     return
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stderr.write('dsh tui: needs an interactive terminal; use `dsh --profile headless "<task>"` for scripts\n')
+    process.stderr.write('zzx: needs an interactive terminal; use `zzx --profile headless "<task>"` for scripts\n')
     exit(1)
     return
   }
@@ -144,7 +145,7 @@ export function apply(ctx: Context): void {
   }
 
   const restoreConsole = redirectConsole(join(home, 'logs', 'tui.log'))
-  const engine = new TuiEngine(ctx, process.cwd())
+  const engine = new TuiEngine(ctx, process.cwd(), join(home, 'tui-commands.json'))
   let exiting = false
   const quit = (): void => {
     if (exiting) return
@@ -153,13 +154,14 @@ export function apply(ctx: Context): void {
     instance.clear()
     instance.unmount()
     const sessionId = engine.getState().sessionId
-    if (sessionId !== '') process.stdout.write(`\n  Resume this conversation with: dsh tui --resume ${sessionId}\n\n`)
+    if (sessionId !== '') process.stdout.write(`\n  Resume this conversation with: zzx --resume ${sessionId}\n\n`)
     exit(0)
   }
   const instance = render(
     createElement(App, {
       engine,
       version: pluginVersion(),
+      background: terminalBackground(),
       history,
       onHistory: remember,
       onExit: quit,

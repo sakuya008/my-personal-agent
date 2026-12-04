@@ -18,11 +18,11 @@
 
 预设中只要有一个插件无法启动，整个预设就无效，新建会话会以 `agentPreset/invalid` 失败。自定义预设（例如复制自 `standard` 的模式）在 fork 合并上游后需要对照新的 `presets/standard.patch.yml` 同步。
 
-未改动：包名（`@deepseek-ai/dsh-*`）、命令名 `dsh`、数据目录 `~/.dsh`、Python SDK 专用的独立组合包 `dsh-sdk-minimal`、桌面版（Electron）。桌面版的更新源只在官方 CI 打包时注入，从本 fork 构建的版本没有更新源。依赖 DeepSeek 行或官方文案的上游测试与录制快照未更新。
+未改动：包名（`@deepseek-ai/dsh-*`）、默认数据目录 `~/.dsh`（本地启动器覆盖为 `~/.personal-agent`）、Python SDK 专用的独立组合包 `dsh-sdk-minimal`、桌面版（Electron）。桌面版的更新源只在官方 CI 打包时注入，从本 fork 构建的版本没有更新源。依赖 DeepSeek 行或官方文案的上游测试与录制快照未更新。
 
 ## 启动器与常驻服务
 
-[`bin/dsh`](bin/dsh) 从本 checkout 的源码启动 CLI（等同 `pnpm dsh`），可在任意目录运行：
+[`bin/zzx`](bin/zzx) 从本 checkout 的源码启动 CLI（等同 `pnpm dsh`），是本项目的默认终端入口，可在任意目录运行（[`bin/dsh`](bin/dsh) 保留为指向 `zzx` 的兼容链接供既有服务使用）：
 
 | 设置 | 值 |
 |---|---|
@@ -30,9 +30,9 @@
 | Node | mise 的 26.14.0，与安装依赖时的版本一致；升级 Node 后需重新 `pnpm install` |
 | 环境 | 设置 `DSH_TELEMETRY_DISABLED=1` 与 `TSX_TSCONFIG_PATH`（tsx 从工作目录读取 tsconfig，工作区导入需要仓库的 paths） |
 
-终端命令 `dsh` 即此启动器，不带参数时打开终端界面（`dsh tui`）：`~/.local/bin/dsh` 是指向它的符号链接；Omarchy 在 `/etc/mise/conf.d/omarchy-tools.toml` 中以 `auto_update = "4h"` 安装的官方 `npm:@deepseek-ai/dsh` 由 `~/.config/mise/config.toml` 的 `disable_tools` 屏蔽，不再进入 PATH 或自动更新。`dsh plugin …` 需要 PATH 上有 pnpm。
+终端命令 `zzx` 即此启动器，不带参数或带 `-c`/`--continue`/`-r`/`--resume` 时默认打开终端界面（`zzx tui`）：`~/.local/bin/zzx` 是指向它的符号链接；Omarchy 在 `/etc/mise/conf.d/omarchy-tools.toml` 中以 `auto_update = "4h"` 安装的官方 `npm:@deepseek-ai/dsh` 由 `~/.config/mise/config.toml` 的 `disable_tools` 屏蔽，不再进入 PATH 或自动更新。`zzx plugin …` 需要 PATH 上有 pnpm。
 
-systemd 用户服务 `~/.config/systemd/user/my-personal-agent.service` 用此启动器运行 `dsh web --no-open --port 3080`，工作目录（新会话的默认工作区）为 `~/Work`，开机自启，不加载 `~/.config/dsh/env`。服务占用 3080 端口，终端中另起 Web 端需加 `--port`。
+systemd 用户服务 `~/.config/systemd/user/my-personal-agent.service` 用此启动器运行 `web --no-open --port 3080`，工作目录（新会话的默认工作区）为 `~/Work`，开机自启，不加载 `~/.config/dsh/env`。服务占用 3080 端口，终端中另起 Web 端需加 `--port`。
 
 登录地址（含 token）打印在服务日志中：
 
@@ -46,7 +46,7 @@ journalctl --user -u my-personal-agent -n 5 -o cat
 systemctl --user restart my-personal-agent
 ```
 
-回退到官方版：旧服务 `dsh-web.service`、旧数据目录 `~/.dsh` 与官方包的安装文件原样保留。先删除 `~/.config/mise/config.toml` 中的 `disable_tools` 行与 `~/.local/bin/dsh` 链接，再切换服务：
+回退到官方版：旧服务 `dsh-web.service`、旧数据目录 `~/.dsh` 与官方包的安装文件原样保留。先删除 `~/.config/mise/config.toml` 中的 `disable_tools` 行与 `~/.local/bin/zzx` 链接，再切换服务：
 
 ```sh
 systemctl --user disable --now my-personal-agent && systemctl --user enable --now dsh-web
@@ -54,7 +54,7 @@ systemctl --user disable --now my-personal-agent && systemctl --user enable --no
 
 ## 终端界面
 
-终端界面是独立插件 [`plugins/tui`](../plugins/tui)（包名 `my-personal-agent-tui`），用 `dsh plugin --profile tui add ./plugins/tui` 安装到 `tui` profile。`dsh` 不带参数时即运行 `dsh tui`。功能、按键与结构见插件的 README。
+终端界面是独立插件 [`plugins/tui`](../plugins/tui)（包名 `my-personal-agent-tui`），用 `zzx plugin --profile tui add ./plugins/tui` 安装到 `tui` profile。`zzx` 不带参数时即运行 `zzx tui`。功能、按键与结构见插件的 README。
 
 ## Omarchy 状态栏
 
@@ -67,7 +67,7 @@ systemctl --user disable --now my-personal-agent && systemctl --user enable --no
 | 文件 | 作用 |
 |---|---|
 | [`home.cordis.patch.yml`](home.cordis.patch.yml) | home 级 patch：禁用所有遥测、数据上传、DeepSeek 云端账号/模型、联网搜索与抓取、自动下载 |
-| [`bin/dsh`](bin/dsh) | fork 的 CLI 启动器：终端 `dsh` 命令与常驻服务共用 |
+| [`bin/zzx`](bin/zzx) | fork 的默认 CLI 启动器：终端 `zzx` 命令与常驻服务共用（`bin/dsh` 软链指向它） |
 | [`icon/gen-mark.py`](icon/gen-mark.py) | 品牌标志生成器（Web 版与状态栏版） |
 | [`omarchy-plugin/`](omarchy-plugin) | Omarchy 状态栏组件的源副本 |
 | [`netlog.mjs`](netlog.mjs) | Node 预加载钩子：记录 dsh 进程及其 Node 子进程的每次 TCP/IPC 连接、DNS 查询与 UDP 发送，用于验证 |

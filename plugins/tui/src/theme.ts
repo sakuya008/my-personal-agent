@@ -1,31 +1,35 @@
 /**
- * Terminal palette for the TUI. Hex colours render as truecolor where the terminal supports it;
- * Ink downsamples them otherwise.
- * @module @deepseek-ai/dsh-tui/theme
+ * Terminal palette for the TUI: Cherenkov blue for the beam and interactive accents, coral for the
+ * cell and the agent's voice. Hex colours render as truecolor where the terminal supports it; Ink
+ * downsamples them otherwise.
+ * @module my-personal-agent-tui/theme
  */
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 /** Named colours used by every component; one home for the visual identity. */
 export const theme = {
-  /** The beam: brand accent for the mark rays, prompts, and the active spinner. */
-  beam: '#7dcfff',
-  /** The cell: brand body colour for the mark disc and assistant bullets. */
-  cell: '#bb9af7',
+  /** The beam: prompts, the spinner, links, and the active border. */
+  beam: '#46c8ff',
+  /** The cell: assistant bullets, list markers, and headings. */
+  cell: '#ff7a6b',
   /** Primary text. */
-  text: '#c0caf5',
+  text: '#dfe5ee',
   /** Secondary text: hints, metadata, tool output. */
-  dim: '#737aa2',
+  dim: '#7f8899',
   /** Borders and separators. */
-  border: '#3b4261',
+  border: '#4a5265',
   /** Completed tool calls and success notices. */
-  ok: '#9ece6a',
+  ok: '#8fd6a5',
   /** Failed tool calls and errors. */
-  error: '#f7768e',
+  error: '#ff5d73',
   /** Approvals and warnings. */
-  warn: '#e0af68',
+  warn: '#ffc46b',
   /** Inline code and code blocks. */
-  code: '#ff9e64',
+  code: '#ffd19a',
   /** User prompt marker. */
-  user: '#7aa2f7',
+  user: '#7fb4ff',
 } as const
 
 /**
@@ -38,4 +42,25 @@ export function modeColor(mode: string): string {
   if (mode.includes('danger') || mode.includes('full')) return theme.error
   if (mode === 'auto') return theme.warn
   return theme.ok
+}
+
+/** Background assumed when the terminal's own cannot be read. */
+const FALLBACK_BACKGROUND = '#1e2030'
+
+/**
+ * The terminal background the mark's edges blend toward: `TUI_BACKGROUND` when set, else the
+ * current Omarchy theme's `background`, else a dark default.
+ * @returns a `#rrggbb` colour.
+ */
+export function terminalBackground(): string {
+  const override = process.env.TUI_BACKGROUND
+  if (override !== undefined && /^#[0-9a-f]{6}$/i.test(override)) return override
+  try {
+    const colors = readFileSync(join(homedir(), '.local', 'state', 'omarchy', 'current', 'theme', 'colors.toml'), 'utf8')
+    const match = /^\s*background\s*=\s*"(#[0-9a-f]{6})"/im.exec(colors)
+    if (match !== null) return match[1]!
+  } catch {
+    // Not an Omarchy system (or no theme yet): use the default.
+  }
+  return FALLBACK_BACKGROUND
 }

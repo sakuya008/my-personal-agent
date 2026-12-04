@@ -13,6 +13,7 @@
     { "path": "../../vendor/loader" },
     { "path": "../../packages/core/agent" },
     { "path": "../../packages/core/agent-default-model" },
+    { "path": "../../packages/attachment/attachment" },
     { "path": "../../packages/llm/llm" },
     { "path": "../../packages/core/session" },
     { "path": "../../packages/boot/cmdline" },
@@ -21,6 +22,7 @@
     { "path": "../../packages/interaction/commands" },
     { "path": "../../packages/interaction/permission-presets" },
     { "path": "../../packages/interaction/user-approval" },
+    { "path": "../../packages/interaction/user-questions" },
     { "path": "../../packages/util/brand" }
   ]
 }

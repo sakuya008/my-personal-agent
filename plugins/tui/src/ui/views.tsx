@@ -6,13 +6,13 @@
  * @module my-personal-agent-tui/ui/views
  */
 import { Box, Text } from 'ink'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type { Item, PendingApproval, ResumeChoice } from '../engine.ts'
-import { markRows } from '../mark.ts'
+import { markCells, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
 import { Inline, Markdown } from './markdown.tsx'
 
-const MARK = markRows()
 
 /**
  * Shorten a path under the home directory to `~`.
@@ -24,17 +24,30 @@ function tildePath(path: string): string {
   return home !== undefined && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
 }
 
+/**
+ * One cell of the mark; colours are passed only when present.
+ * @param props.cell - the mark cell.
+ * @returns the coloured character.
+ */
+function MarkGlyph({ cell }: { cell: MarkCell }): ReactNode {
+  return <Text {...(cell.fg === undefined ? {} : { color: cell.fg })}>{cell.char}</Text>
+}
+
 /** The brand mark beside the product name, model, and working directory. */
-export function Header({ model, effort, cwd, version }: { model: string; effort?: string | undefined; cwd: string; version: string }): ReactNode {
+export function Header({ model, effort, cwd, version, background }: {
+  model: string
+  effort?: string | undefined
+  cwd: string
+  version: string
+  /** Terminal background the mark's edges blend toward. */
+  background: string
+}): ReactNode {
+  const mark = useMemo(() => markCells(background), [background])
   return (
     <Box flexDirection="row" marginTop={1} marginBottom={1}>
       <Box flexDirection="column" marginRight={3}>
-        {MARK.map((row, index) => (
-          <Text key={index}>
-            {row.map((run, part) => (
-              <Text key={part} color={run.part === 'ray' ? theme.beam : run.part === 'cell' ? theme.cell : theme.text}>{run.text}</Text>
-            ))}
-          </Text>
+        {mark.map((row, index) => (
+          <Text key={index}>{row.map((cell, column) => <MarkGlyph key={column} cell={cell} />)}</Text>
         ))}
       </Box>
       <Box flexDirection="column" justifyContent="center">
@@ -45,7 +58,7 @@ export function Header({ model, effort, cwd, version }: { model: string; effort?
         <Text color={theme.dim}>{model}{effort === undefined ? '' : ` · ${effort}`}</Text>
         <Text color={theme.dim}>{tildePath(cwd)}</Text>
         <Text> </Text>
-        <Text color={theme.border}>/help for commands · shift+tab switches mode</Text>
+        <Text color={theme.dim}>/help for commands · shift+tab mode · ctrl+v paste image/file</Text>
       </Box>
     </Box>
   )
@@ -90,7 +103,21 @@ export function ItemView({ item }: { item: Item }): ReactNode {
       return (
         <Box marginTop={1}>
           <Text color={theme.user} bold>› </Text>
-          <Box flexGrow={1}><Text color={theme.text}>{item.text}</Text></Box>
+          <Box flexGrow={1} flexDirection="column">
+            {item.attachments !== undefined && item.attachments.length > 0 && (
+              <Box flexDirection="row" flexWrap="wrap">
+                <Text color={theme.cell}>📎 </Text>
+                {item.attachments.map((badge, index) => (
+                  <Text key={`${badge.kind}-${index}`}>
+                    {index > 0 && <Text color={theme.dim}>  ·  </Text>}
+                    <Text color={badge.kind === 'image' ? theme.beam : theme.ok}>[{badge.kind === 'image' ? 'Image' : 'File'}]</Text>
+                    <Text color={theme.dim}> {badge.label}</Text>
+                  </Text>
+                ))}
+              </Box>
+            )}
+            {item.text !== '' && <Text color={theme.text}>{item.text}</Text>}
+          </Box>
         </Box>
       )
     case 'assistant':
@@ -249,6 +276,67 @@ export function ResumePicker({ choices, selected }: { choices: readonly ResumeCh
         </Text>
       ))}
       <Text color={theme.dim}>↑/↓ select · enter resume · esc cancel</Text>
+    </Box>
+  )
+}
+
+/** Label of the extra row that lets the user type their own reply. */
+export const CUSTOM_REPLY = 'Type something else…'
+
+/** One question from the agent: a plan review or an ask_user_question item. */
+export function QuestionPrompt({ item, position, total, selected, checked, custom }: {
+  item: AskUserQuestionItem
+  /** Zero-based index of this question among the pending ones. */
+  position: number
+  total: number
+  /** Highlighted row; the last row is the free-text reply. */
+  selected: number
+  /** Checked option indexes for multi-select questions. */
+  checked: ReadonlySet<number>
+  /** Free-text reply being typed, or null while choosing. */
+  custom: string | null
+}): ReactNode {
+  const options = item.options ?? []
+  const review = item.intent?.kind === 'plan-review'
+  const rows = [...options.map(option => option.label), CUSTOM_REPLY]
+  return (
+    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={review ? theme.cell : theme.beam} paddingX={1}>
+      <Text>
+        <Text bold color={review ? theme.cell : theme.beam}>{review ? '◆ ' : '? '}{item.header ?? 'Question'}</Text>
+        {total > 1 && <Text color={theme.dim}>  ({position + 1}/{total})</Text>}
+      </Text>
+      <Inline text={item.question} />
+      {item.detail !== undefined && item.detail.trim() !== '' && (
+        <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
+          <Markdown text={item.detail} />
+        </Box>
+      )}
+      <Text> </Text>
+      {rows.map((label, index) => {
+        const isCustom = index === rows.length - 1
+        const marker = item.multiSelect === true && !isCustom ? (checked.has(index) ? '◉ ' : '○ ') : ''
+        const description = isCustom ? undefined : options[index]?.description
+        return (
+          <Box key={label} flexDirection="column">
+            <Text color={index === selected ? theme.beam : theme.text}>
+              {index === selected ? '❯ ' : '  '}{marker}{isCustom ? label : `${index + 1}. ${label}`}
+            </Text>
+            {description !== undefined && <Text color={theme.dim}>      {description}</Text>}
+          </Box>
+        )
+      })}
+      {custom !== null && (
+        <Box marginTop={1}>
+          <Text color={theme.beam} bold>› </Text>
+          <Text color={theme.text}>{custom}</Text>
+          <Text inverse> </Text>
+        </Box>
+      )}
+      <Text color={theme.dim}>
+        {custom !== null
+          ? 'enter send · esc back'
+          : `↑/↓ select · ${item.multiSelect === true ? 'space toggle · ' : ''}enter confirm · esc reply in your own words`}
+      </Text>
     </Box>
   )
 }

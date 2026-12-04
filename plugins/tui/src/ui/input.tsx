@@ -4,19 +4,30 @@
  * The prompt box: multi-line editing, history, and slash-command completion.
  * @module my-personal-agent-tui/ui/input
  */
-import { Box, Text, useInput } from 'ink'
+import { Box, Text, useInput, usePaste } from 'ink'
 import { useState, type ReactNode } from 'react'
+import { extractDroppedFilePaths, formatBytes, type PendingAttachment } from '../attachments.ts'
 import type { CommandChoice } from '../engine.ts'
 import { theme } from '../theme.ts'
+
+/** Most commands shown at once in the completion menu. */
+const MENU_ROWS = 8
 
 interface PromptInputProps {
   /** Whether keystrokes reach the box (false while a picker or approval owns the keyboard). */
   readonly active: boolean
   readonly busy: boolean
+  readonly cwd: string
   readonly commands: readonly CommandChoice[]
   /** Earlier submissions, oldest first. */
   readonly history: readonly string[]
+  /** Staged images and files waiting to be sent with the next prompt. */
+  readonly attachments: readonly PendingAttachment[]
   readonly onSubmit: (text: string) => void
+  readonly onAttachFiles: (paths: readonly string[]) => void
+  readonly onClipboardPaste: () => Promise<string | undefined>
+  readonly onRemoveLastAttachment: () => boolean
+  readonly onClearAttachments: () => void
   /** Ctrl+C on an empty box: the parent interrupts or exits. */
   readonly onEmptyInterrupt: () => void
 }
@@ -33,15 +44,31 @@ function position(value: string, cursor: number): { line: number; column: number
 }
 
 /** The bordered prompt with its completion menu. */
-export function PromptInput({ active, busy, commands, history, onSubmit, onEmptyInterrupt }: PromptInputProps): ReactNode {
+export function PromptInput({
+  active,
+  busy,
+  cwd,
+  commands,
+  history,
+  attachments,
+  onSubmit,
+  onAttachFiles,
+  onClipboardPaste,
+  onRemoveLastAttachment,
+  onClearAttachments,
+  onEmptyInterrupt,
+}: PromptInputProps): ReactNode {
   const [value, setValue] = useState('')
   const [cursor, setCursor] = useState(0)
   const [historyIndex, setHistoryIndex] = useState<number | null>(null)
   const [selected, setSelected] = useState(0)
 
   const slash = /^\/\S*$/.test(value)
-  const suggestions = slash ? commands.filter(command => command.name.startsWith(value.slice(1).toLowerCase())).slice(0, 7) : []
+  const suggestions = slash ? commands.filter(command => command.name.startsWith(value.slice(1).toLowerCase())) : []
   const choice = suggestions[Math.min(selected, suggestions.length - 1)]
+  // Keep the highlighted command inside the visible window of the menu.
+  const highlighted = Math.min(selected, Math.max(0, suggestions.length - 1))
+  const windowStart = Math.max(0, Math.min(highlighted - MENU_ROWS + 1, suggestions.length - MENU_ROWS))
 
   const replace = (next: string, nextCursor = next.length): void => {
     setValue(next)
@@ -57,10 +84,34 @@ export function PromptInput({ active, busy, commands, history, onSubmit, onEmpty
     onSubmit(text)
   }
 
+  const handlePastedText = (raw: string): void => {
+    const dropped = extractDroppedFilePaths(raw, cwd)
+    if (dropped !== undefined) {
+      if (value.trim() === '/file' || value.trim() === '/attach') replace('')
+      onAttachFiles(dropped)
+      return
+    }
+    insert(raw.replace(/\r\n?/g, '\n'))
+  }
+
+  usePaste((text) => {
+    handlePastedText(text)
+  }, { isActive: active })
+
   useInput((input, key) => {
     if (key.ctrl && input === 'c') {
-      if (value !== '') replace('')
-      else onEmptyInterrupt()
+      if (value !== '' || attachments.length > 0) {
+        replace('')
+        onClearAttachments()
+      } else {
+        onEmptyInterrupt()
+      }
+      return
+    }
+    if ((key.ctrl || key.meta) && input.toLowerCase() === 'v') {
+      void onClipboardPaste().then((text) => {
+        if (text !== undefined) insert(text.replace(/\r\n?/g, '\n'))
+      })
       return
     }
     if ((key.tab && key.shift) || key.escape || (key.ctrl && input === 'd')) return
@@ -71,7 +122,7 @@ export function PromptInput({ active, busy, commands, history, onSubmit, onEmpty
         submit(`/${choice.name}`)
       } else if (value.endsWith('\\') && cursor === value.length) {
         replace(`${value.slice(0, -1)}\n`)
-      } else if (value.trim() !== '') {
+      } else if (value.trim() !== '' || attachments.length > 0) {
         submit(value)
       }
       return
@@ -143,23 +194,48 @@ export function PromptInput({ active, busy, commands, history, onSubmit, onEmpty
     }
     if (key.backspace || key.delete) {
       if (cursor > 0) replace(value.slice(0, cursor - 1) + value.slice(cursor), cursor - 1)
+      else if (value === '' && attachments.length > 0) onRemoveLastAttachment()
       return
     }
     if (key.ctrl || key.meta || input === '') return
+    if (input.length > 2) {
+      handlePastedText(input)
+      return
+    }
     insert(input.replace(/\r\n?/g, '\n'))
   }, { isActive: active })
 
   const { line: cursorLine, column: cursorColumn } = position(value, cursor)
   const shown = value === '' ? null : value.split('\n')
+  const placeholder = busy
+    ? 'Queue a follow-up message…'
+    : attachments.length > 0
+      ? 'Add a note, or press enter to send attachments (backspace removes last)'
+      : 'Ask anything · / commands · ctrl+v paste image/file · drop files'
   return (
     <Box flexDirection="column">
       <Box borderStyle="round" borderColor={active ? (busy ? theme.border : theme.beam) : theme.border} paddingX={1} flexDirection="column">
+        {attachments.length > 0 && (
+          <Box flexDirection="row" flexWrap="wrap" marginBottom={0}>
+            <Text color={theme.cell} bold>📎 </Text>
+            {attachments.map((attachment, index) => (
+              <Text key={attachment.id}>
+                {index > 0 && <Text color={theme.dim}>  ·  </Text>}
+                <Text color={attachment.kind === 'image' ? theme.beam : theme.ok}>
+                  [{attachment.kind === 'image' ? 'Image' : 'File'} #{index + 1}]
+                </Text>
+                <Text color={theme.text}> {attachment.name}</Text>
+                <Text color={theme.dim}> ({formatBytes(attachment.bytes)})</Text>
+              </Text>
+            ))}
+          </Box>
+        )}
         {shown === null
           ? (
             <Text>
               <Text color={theme.beam} bold>› </Text>
               <Text inverse> </Text>
-              <Text color={theme.dim}>{busy ? 'Queue a follow-up message…' : 'Ask anything, / for commands'}</Text>
+              <Text color={theme.dim}>{placeholder}</Text>
             </Text>
           )
           : shown.map((text, index) => (
@@ -179,12 +255,16 @@ export function PromptInput({ active, busy, commands, history, onSubmit, onEmpty
       </Box>
       {suggestions.length > 0 && active && (
         <Box flexDirection="column" paddingX={2}>
-          {suggestions.map(command => (
+          {windowStart > 0 && <Text color={theme.dim}>  ↑ {windowStart} more</Text>}
+          {suggestions.slice(windowStart, windowStart + MENU_ROWS).map(command => (
             <Text key={command.name}>
               <Text color={command === choice ? theme.beam : theme.text} bold={command === choice}>/{command.name.padEnd(14)}</Text>
               <Text color={theme.dim}>{command.description}</Text>
             </Text>
           ))}
+          {suggestions.length > windowStart + MENU_ROWS && (
+            <Text color={theme.dim}>  ↓ {suggestions.length - windowStart - MENU_ROWS} more</Text>
+          )}
         </Box>
       )}
     </Box>

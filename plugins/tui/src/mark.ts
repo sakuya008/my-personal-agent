@@ -1,67 +1,60 @@
 /**
- * The product mark as terminal pixel art: three parallel neutron rays entering from the upper left,
- * a solid cell split by the channel the beam punches along the diagonal, a hollow nucleus, and the
- * exit stub. Pixels are square because each terminal cell carries two of them (upper and lower half
- * block). The geometry follows local/icon/gen-mark.py at a 15 x 12 pixel scale.
- * @module @deepseek-ai/dsh-tui/mark
+ * The header logo: "ZZX" in ANSI Shadow block letters. Solid blocks take a left-to-right gradient
+ * from Cherenkov blue to coral; the box-drawing shadow takes the same hue blended toward the
+ * terminal background.
+ * @module my-personal-agent-tui/mark
  */
 
-/** Which part of the mark a terminal cell draws, so each part takes its own colour. */
-export type MarkPart = 'ray' | 'cell' | 'blank'
-
-/** One run of identical-part characters within a row. */
-export interface MarkRun {
-  readonly part: MarkPart
-  readonly text: string
+/** One terminal cell of the logo; absent colour means a blank cell. */
+export interface MarkCell {
+  readonly char: string
+  readonly fg?: string
 }
 
-const WIDTH = 15
-const HEIGHT = 12
-const CENTER = { x: 9, y: 7 }
-const OUTER = 5
-const INNER = 1.7
-const HALF_GAP = 0.8
-/** Ray lines x - y = k drawn for x in [from, to]: the core (k = 2) and two flanks three pixels away. */
-const RAYS: readonly { readonly k: number; readonly from: number; readonly to: number }[] = [
-  { k: 2, from: 0, to: 4 },
-  { k: 5, from: 4, to: 6 },
-  { k: -1, from: 0, to: 2 },
-  { k: 2, from: 13, to: 14 },
-]
+type Rgb = readonly [number, number, number]
+
+const LETTERS: Readonly<Record<string, readonly string[]>> = {
+  Z: ['███████╗', '╚══███╔╝', '  ███╔╝ ', ' ███╔╝  ', '███████╗', '╚══════╝'],
+  X: ['██╗  ██╗', '╚██╗██╔╝', ' ╚███╔╝ ', ' ██╔██╗ ', '██╔╝ ██╗', '╚═╝  ╚═╝'],
+}
+const WORD = 'ZZX'
+const FROM = '#46c8ff'
+const TO = '#ff7a6b'
+/** How far shadow strokes move toward the background. */
+const SHADOW_FADE = 0.45
 
 /**
- * Classify one pixel of the mark.
- * @param x - pixel column.
- * @param y - pixel row.
- * @returns the part the pixel belongs to.
+ * Parse `#rrggbb`.
+ * @param hex - colour text.
+ * @returns the channels, or undefined for anything else.
  */
-function pixel(x: number, y: number): MarkPart {
-  if (RAYS.some(ray => x >= ray.from && x <= ray.to && x - y === ray.k)) return 'ray'
-  const dx = x + 0.5 - CENTER.x
-  const dy = y + 0.5 - CENTER.y
-  const radius = Math.hypot(dx, dy)
-  const across = (dx - dy) / Math.SQRT2
-  return radius > INNER && radius <= OUTER && Math.abs(across) > HALF_GAP ? 'cell' : 'blank'
+export function parseHex(hex: string): Rgb | undefined {
+  const match = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim())
+  return match === null ? undefined : [parseInt(match[1]!, 16), parseInt(match[2]!, 16), parseInt(match[3]!, 16)]
+}
+
+function mix(a: Rgb, b: Rgb, t: number): Rgb {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+function hex(color: Rgb): string {
+  return `#${color.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('')}`
 }
 
 /**
- * Build the mark rows: each terminal row covers two pixel rows with half-block characters.
- * @returns rows of coloured runs, six rows of fifteen columns.
+ * Build the logo rows.
+ * @param background - terminal background colour as `#rrggbb`, used to darken the shadow.
+ * @returns six rows of coloured cells.
  */
-export function markRows(): MarkRun[][] {
-  const rows: MarkRun[][] = []
-  for (let y = 0; y < HEIGHT; y += 2) {
-    const runs: MarkRun[] = []
-    for (let x = 0; x < WIDTH; x++) {
-      const top = pixel(x, y)
-      const bottom = pixel(x, y + 1)
-      const char = top !== 'blank' && bottom !== 'blank' ? '█' : top !== 'blank' ? '▀' : bottom !== 'blank' ? '▄' : ' '
-      const part: MarkPart = top === 'ray' || bottom === 'ray' ? 'ray' : top === 'cell' || bottom === 'cell' ? 'cell' : 'blank'
-      const last = runs.at(-1)
-      if (last !== undefined && last.part === part) runs[runs.length - 1] = { part, text: last.text + char }
-      else runs.push({ part, text: char })
-    }
-    rows.push(runs)
-  }
-  return rows
+export function markCells(background: string): MarkCell[][] {
+  const bg = parseHex(background) ?? [30, 32, 48]
+  const from = parseHex(FROM)!
+  const to = parseHex(TO)!
+  const lines = LETTERS.Z!.map((_, row) => [...WORD].map(letter => LETTERS[letter]![row]).join(''))
+  const width = Math.max(...lines.map(line => [...line].length))
+  return lines.map(line => [...line].map((char, column): MarkCell => {
+    if (char === ' ') return { char }
+    const color = mix(from, to, width > 1 ? column / (width - 1) : 0)
+    return { char, fg: hex(char === '█' ? color : mix(color, bg, SHADOW_FADE)) }
+  }))
 }

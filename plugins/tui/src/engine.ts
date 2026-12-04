@@ -7,23 +7,45 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { createReadStream, readFileSync, writeFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection, type Agent, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-fs'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { UserQuestionError, type AskUserQuestionAnswerItem, type AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
+import {
+  formatBytes,
+  readClipboard,
+  resolvePathToken,
+  splitPathTokens,
+  stageLocalFile,
+  type PendingAttachment,
+} from './attachments.ts'
+
+/** One compact attachment badge shown on a committed user message. */
+export interface UserAttachmentBadge {
+  readonly kind: 'image' | 'file'
+  readonly label: string
+}
 
 /** One committed transcript entry. */
 export type Item =
   | { readonly kind: 'header'; readonly id: string }
-  | { readonly kind: 'user'; readonly id: string; readonly text: string }
+  | {
+    readonly kind: 'user'
+    readonly id: string
+    readonly text: string
+    readonly attachments?: readonly UserAttachmentBadge[] | undefined
+  }
   | { readonly kind: 'assistant'; readonly id: string; readonly text: string }
   | { readonly kind: 'thinking'; readonly id: string; readonly text: string }
   | {
@@ -40,6 +62,11 @@ export type Item =
 export interface PendingApproval {
   readonly toolName: string
   readonly reason: string | undefined
+}
+
+/** Questions from the agent (plan review, ask_user_question) shown in place of the input box. */
+export interface PendingQuestion {
+  readonly items: readonly AskUserQuestionItem[]
 }
 
 /** A stored Session offered by the resume picker. */
@@ -68,6 +95,8 @@ export interface TuiState {
   readonly outputTokens: number
   readonly approval: PendingApproval | null
   readonly resumeChoices: readonly ResumeChoice[] | null
+  readonly question: PendingQuestion | null
+  readonly pendingAttachments: readonly PendingAttachment[]
   readonly mode: string | null
   readonly model: string
   readonly effort: string | undefined
@@ -85,6 +114,7 @@ export interface StartOptions {
 
 const BUILTIN_COMMANDS: readonly CommandChoice[] = [
   { name: 'help', description: 'Show commands and keys' },
+  { name: 'file', description: 'Attach file(s) or paste clipboard image (/file <path>)' },
   { name: 'new', description: 'Start a new conversation' },
   { name: 'resume', description: 'Resume a conversation from this directory' },
   { name: 'mode', description: 'Show or set the permission mode' },
@@ -134,6 +164,31 @@ function textOf(content: readonly unknown[], type: 'text' | 'reasoning' = 'text'
     .join('')
 }
 
+/** Collect compact display badges for image and file blocks in a user message. */
+function attachmentBadgesOf(content: readonly unknown[]): UserAttachmentBadge[] {
+  const badges: UserAttachmentBadge[] = []
+  for (const block of content) {
+    if (typeof block !== 'object' || block === null) continue
+    const type = (block as { type?: unknown }).type
+    const attachment = (block as { attachment?: unknown }).attachment
+    if (typeof attachment !== 'object' || attachment === null) continue
+    if (type === 'image') {
+      const ref = attachment as Partial<ImageAttachmentRef>
+      const name = typeof ref.name === 'string' && ref.name !== '' ? ref.name : 'image'
+      const dims = typeof ref.width === 'number' && typeof ref.height === 'number' ? `${ref.width}×${ref.height}` : undefined
+      const size = typeof ref.bytes === 'number' ? formatBytes(ref.bytes) : undefined
+      const meta = [dims, size].filter((part): part is string => part !== undefined).join(', ')
+      badges.push({ kind: 'image', label: meta === '' ? name : `${name} (${meta})` })
+    } else if (type === 'file') {
+      const ref = attachment as Partial<FileAttachmentRef>
+      const name = typeof ref.name === 'string' && ref.name !== '' ? ref.name : 'file'
+      const size = typeof ref.bytes === 'number' ? formatBytes(ref.bytes) : undefined
+      badges.push({ kind: 'file', label: size === undefined ? name : `${name} (${size})` })
+    }
+  }
+  return badges
+}
+
 /**
  * Keep the last few non-empty lines of tool output.
  * @param text - full output.
@@ -151,14 +206,16 @@ export class TuiEngine {
   private readonly listeners = new Set<() => void>()
   private agent: Agent | undefined
   private approvalAnswer: ((outcome: ApprovalOutcome) => void) | undefined
+  private questionAnswer: ((answers: AskUserQuestionAnswerItem[] | 'cancelled') => void) | undefined
   private notifyScheduled = false
   private readonly disposers: (() => void)[] = []
 
   /**
    * @param ctx - plugin context carrying the core services.
    * @param cwd - working directory recorded for new Sessions.
+   * @param commandCache - file remembering the registry's commands for menus shown before a Session exists.
    */
-  constructor(private readonly ctx: Context, cwd: string) {
+  constructor(private readonly ctx: Context, cwd: string, private readonly commandCache: string) {
     const selection = ctx.get('agentDefaultModel')?.currentSelection()
     this.state = {
       done: [{ kind: 'header', id: 'header' }],
@@ -169,6 +226,8 @@ export class TuiEngine {
       outputTokens: 0,
       approval: null,
       resumeChoices: null,
+      question: null,
+      pendingAttachments: [],
       mode: null,
       model: selection?.model ?? 'no model',
       effort: selection?.reasoningEffort,
@@ -191,6 +250,23 @@ export class TuiEngine {
         if (chunk.type === 'text-delta') this.set({ stream: { ...stream, text: stream.text + chunk.text } }, true)
         else if (chunk.type === 'reasoning-delta') this.set({ stream: { ...stream, reasoning: stream.reasoning + chunk.text } }, true)
         else if (chunk.type === 'usage') this.set({ outputTokens: this.state.outputTokens + chunk.usage.outputTokens }, true)
+      }),
+      ctx.on('user-questions/request', async (req, next) => {
+        if (req.agent !== undefined && req.agent !== this.agent) return next()
+        return await new Promise((resolve, reject) => {
+          const finish = (answers: AskUserQuestionAnswerItem[] | 'cancelled' | 'aborted'): void => {
+            req.signal?.removeEventListener('abort', onAbort)
+            this.questionAnswer = undefined
+            this.set({ question: null })
+            if (answers === 'cancelled') reject(new UserQuestionError('the user dismissed the question to reply in their own words', 'ASK_CANCELLED'))
+            else if (answers === 'aborted') reject(new UserQuestionError('the question was withdrawn before the user answered', 'ASK_ABORTED'))
+            else resolve({ answers })
+          }
+          const onAbort = (): void => { finish('aborted') }
+          req.signal?.addEventListener('abort', onAbort, { once: true })
+          this.questionAnswer = finish
+          this.set({ question: { items: req.questions } })
+        })
       }),
       ctx.on('approval/request', async (req, next) => {
         if (req.agent !== this.agent) return next()
@@ -226,12 +302,50 @@ export class TuiEngine {
   /** Commands for the completion menu: built-ins first, then the agent's registered commands. */
   commands(): readonly CommandChoice[] {
     const registry = this.ctx.get('commands')
-    const extra = this.agent === undefined || registry === undefined
-      ? []
-      : registry.list(this.agent)
+    let extra: CommandChoice[] = []
+    if (this.agent !== undefined && registry !== undefined) {
+      extra = registry.list(this.agent)
         .filter(command => !BUILTIN_COMMANDS.some(builtin => builtin.name === command.name))
         .map(command => ({ name: command.name, description: command.description }))
+      const text = JSON.stringify(extra)
+      if (text !== this.cachedCommandsText) {
+        this.cachedCommandsText = text
+        try {
+          writeFileSync(this.commandCache, text)
+        } catch {
+          // The cache only fills menus shown before a Session exists; a failed write costs nothing else.
+        }
+      }
+    } else {
+      // The registry lists commands per Agent; before the first one exists, show the last known list.
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(this.commandCache, 'utf8'))
+        if (Array.isArray(parsed)) {
+          extra = parsed.filter((entry): entry is CommandChoice =>
+            typeof entry === 'object' && entry !== null
+            && typeof (entry as { name?: unknown }).name === 'string'
+            && typeof (entry as { description?: unknown }).description === 'string')
+        }
+      } catch {
+        // No cache yet: the menu shows the built-in commands only.
+      }
+    }
     return [...BUILTIN_COMMANDS, ...extra]
+  }
+
+  private cachedCommandsText = ''
+
+  /**
+   * Answer the pending questions.
+   * @param answers - one entry per question.
+   */
+  answerQuestion(answers: AskUserQuestionAnswerItem[]): void {
+    this.questionAnswer?.(answers)
+  }
+
+  /** Dismiss the pending questions so the user can reply in their own words. */
+  dismissQuestion(): void {
+    this.questionAnswer?.('cancelled')
   }
 
   /**
@@ -257,7 +371,7 @@ export class TuiEngine {
     if (this.agent !== undefined && this.agent.status === 'running') this.agent.cancel({ kind: 'user' })
     // The Session is created with the first message, so an unused screen leaves no empty conversation.
     this.agent = undefined
-    this.set({ sessionId: '', busy: false, live: [], stream: null, mode: this.state.mode ?? this.defaultMode() })
+    this.set({ sessionId: '', busy: false, live: [], stream: null, pendingAttachments: [], mode: this.state.mode ?? this.defaultMode() })
     if (announce) this.notice('info', 'New conversation')
   }
 
@@ -352,16 +466,116 @@ export class TuiEngine {
   }
 
   /**
-   * Submit one prompt line: a slash command or a user message.
+   * Stage one or more local files (images or arbitrary files) to send with the next prompt.
+   * @param paths - absolute paths to local files.
+   * @returns number of files staged.
+   */
+  attachFiles(paths: readonly string[]): number {
+    const staged: PendingAttachment[] = []
+    const errors: string[] = []
+    for (const path of paths) {
+      try {
+        staged.push(stageLocalFile(path))
+      } catch (error: unknown) {
+        errors.push(error instanceof Error ? error.message : String(error))
+      }
+    }
+    if (staged.length > 0) {
+      this.set({ pendingAttachments: [...this.state.pendingAttachments, ...staged] })
+    }
+    if (errors.length > 0) this.notice('error', errors.join('\n'))
+    return staged.length
+  }
+
+  /** Remove the most recently staged attachment. */
+  removeLastAttachment(): boolean {
+    if (this.state.pendingAttachments.length === 0) return false
+    this.set({ pendingAttachments: this.state.pendingAttachments.slice(0, -1) })
+    return true
+  }
+
+  /** Clear all staged attachments. */
+  clearAttachments(): void {
+    if (this.state.pendingAttachments.length === 0) return
+    this.set({ pendingAttachments: [] })
+  }
+
+  /**
+   * Paste from the system clipboard: stages screenshots or copied files, or returns plain text
+   * for the prompt box to insert at the cursor.
+   * @returns pasted text (if text) and/or a short feedback hint.
+   */
+  async pasteFromClipboard(): Promise<{ readonly text?: string; readonly hint?: string }> {
+    const result = await readClipboard(this.state.cwd)
+    switch (result.kind) {
+      case 'image': {
+        const attachment: PendingAttachment = {
+          id: randomUUID(),
+          kind: 'image',
+          name: result.name,
+          mediaType: result.mediaType,
+          bytes: result.data.byteLength,
+          data: result.data,
+        }
+        this.set({ pendingAttachments: [...this.state.pendingAttachments, attachment] })
+        return { hint: `Attached ${result.name} (${formatBytes(result.data.byteLength)})` }
+      }
+      case 'files': {
+        const count = this.attachFiles(result.paths)
+        return count > 0 ? { hint: `Attached ${count} ${count === 1 ? 'file' : 'files'}` } : {}
+      }
+      case 'text':
+        return { text: result.text }
+      case 'empty':
+        return { hint: result.reason }
+    }
+  }
+
+  /**
+   * Submit one prompt line: a slash command or a user message (with any staged attachments).
    * @param text - submitted text.
    * @returns `'exit'` when the user asked to quit.
    */
   async submit(text: string): Promise<'exit' | undefined> {
     const trimmed = text.trim()
-    if (trimmed === '') return undefined
     if (trimmed.startsWith('/')) return await this.command(trimmed)
+    const pending = this.state.pendingAttachments
+    if (trimmed === '' && pending.length === 0) return undefined
     const agent = await this.ensureAgent()
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: trimmed }], source: { kind: 'user' } }))
+    if (pending.length === 0) {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: trimmed }], source: { kind: 'user' } }))
+      return undefined
+    }
+    const store = this.ctx.get('attachments')
+    if (store === undefined) throw new Error('Attachment storage service is not available.')
+    const images = pending.filter((item): item is Extract<PendingAttachment, { kind: 'image' }> => item.kind === 'image')
+    if (images.length > 0) {
+      const current = agent.model.current()
+      const llm = this.ctx.get('llm')
+      if (current !== undefined && llm !== undefined) {
+        const model = await llm.resolveModelInfo(current.provider, current.model)
+        if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+          throw new Error(`Model "${current.model}" does not support image input.`)
+        }
+      }
+    }
+    const savedImages = images.length === 0
+      ? []
+      : await store.saveImages(images.map(image => ({ data: image.data, mediaType: image.mediaType, name: image.name })))
+    const content: ContentBlock[] = []
+    let imageIndex = 0
+    for (const item of pending) {
+      if (item.kind === 'image') {
+        content.push({ type: 'image', attachment: savedImages[imageIndex++]! })
+      } else {
+        const ref = await store.saveFileStream({ data: createReadStream(item.path), name: item.name })
+        content.push({ type: 'file', attachment: ref })
+      }
+    }
+    if (trimmed !== '') content.push({ type: 'text', text: trimmed })
+    const sentIds = new Set(pending.map(item => item.id))
+    this.set({ pendingAttachments: this.state.pendingAttachments.filter(item => !sentIds.has(item.id)) })
+    agent.followup(createUserMessage({ content, source: { kind: 'user' } }))
     return undefined
   }
 
@@ -402,6 +616,7 @@ export class TuiEngine {
   /** Release listeners and pending questions. */
   dispose(): void {
     this.approvalAnswer?.('cancelled')
+    this.questionAnswer?.('cancelled')
     for (const dispose of this.disposers.splice(0)) dispose()
     this.listeners.clear()
   }
@@ -430,6 +645,7 @@ export class TuiEngine {
   private async command(line: string): Promise<'exit' | undefined> {
     const [head = '', ...rest] = line.slice(1).split(/\s+/)
     const name = head.toLowerCase()
+    const rawArgs = line.slice(1 + head.length).trim()
     switch (name) {
       case 'exit':
       case 'quit':
@@ -439,10 +655,39 @@ export class TuiEngine {
           'Commands:',
           ...this.commands().map(command => `  /${command.name.padEnd(12)} ${command.description}`),
           '',
-          'Keys:  enter send · \\ + enter newline · ↑/↓ history · esc interrupt',
-          '       shift+tab permission mode · ctrl+c clear / quit',
+          'Attach: ctrl+v / alt+v paste clipboard image or file · drag & drop files into terminal',
+          '        /file <path...> attach file(s) · /file clear remove all · backspace on empty removes last',
+          'Keys:   enter send · \\ + enter newline · ↑/↓ history · esc interrupt',
+          '        shift+tab permission mode · ctrl+c clear / quit',
         ].join('\n'))
         return undefined
+      case 'file':
+      case 'attach':
+      case 'paste': {
+        if (name === 'paste' || rawArgs === '') {
+          const result = await this.pasteFromClipboard()
+          if (result.text !== undefined) {
+            this.notice('info', 'Clipboard has text rather than an image or file. Press Ctrl+V to paste text, or pass a path: /file <path>.')
+          } else if (result.hint !== undefined) {
+            this.notice('info', result.hint)
+          }
+          return undefined
+        }
+        if (rawArgs.toLowerCase() === 'clear') {
+          this.clearAttachments()
+          this.notice('info', 'Cleared pending attachments.')
+          return undefined
+        }
+        const tokens = splitPathTokens(rawArgs)
+        const paths: string[] = []
+        for (const token of tokens) {
+          const resolved = resolvePathToken(token, this.state.cwd)
+          if (resolved === undefined) this.notice('error', `Invalid path: ${token}`)
+          else paths.push(resolved)
+        }
+        if (paths.length > 0) this.attachFiles(paths)
+        return undefined
+      }
       case 'new':
       case 'clear':
         await this.newSession()
@@ -476,11 +721,9 @@ export class TuiEngine {
       this.notice('error', `Unknown command /${name}`)
       return undefined
     }
-    if (this.agent === undefined) {
-      this.notice('info', `/${name} acts on a conversation; send a message first.`)
-      return undefined
-    }
-    const execution = await registry.execute(this.agent, line, [], new AbortController().signal)
+    // Commands such as /goal and /plan change the conversation's state, so they start one when needed.
+    const agent = await this.ensureAgent()
+    const execution = await registry.execute(agent, line, [], new AbortController().signal)
     if (execution === undefined) this.notice('error', `Unknown command /${name}`)
     else if (execution.result.kind === 'error') this.notice('error', execution.result.text)
     else if (execution.result.text !== undefined && execution.result.text !== '') this.notice('ok', execution.result.text)
@@ -495,7 +738,10 @@ export class TuiEngine {
       case 'user/message': {
         if (event.data.source.kind !== 'user') return
         const text = textOf(event.data.content)
-        if (text !== '') this.push({ kind: 'user', id: `u${event.seq}`, text })
+        const attachments = attachmentBadgesOf(event.data.content)
+        if (text !== '' || attachments.length > 0) {
+          this.push({ kind: 'user', id: `u${event.seq}`, text, ...(attachments.length > 0 ? { attachments } : {}) })
+        }
         return
       }
       case 'assistant/message': {
