@@ -10,7 +10,7 @@
 |---|---|
 | DeepSeek 模型接入 | `dsh-base` 删除 `llm-deepseek`、`llm-deepseek-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek`、`web-search-deepseek`、`web-deepseek-api`；`dsh-headless` 删除对应的禁用行 |
 | 默认模型 | `agent-default-model` 与 `dsh-acp-app` 指向 `llm-pi-ai` 自带的无密钥路由 `local`（`http://127.0.0.1:8080/v1`）；profile 自己的 `providers` 字典会整体替换它 |
-| 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`，并将 `ui-plugin-manager` 的 `registryProbeEnabled` 设为 `false`（关闭打开安装弹窗时的 npm/npmmirror 测速探测）；`dsh-sdk-minimal` 删除 `deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek` |
+| 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`、`cli-account`、`upstream-skills`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`、`mcp-account`、`ui-connector-account`，`ui-plugin-manager` 设 `registryProbeEnabled: false`，`cordis` 预设将 `tool-plugin-market` 设为 `disabled: true`；`dsh-plugin-manager` 默认 `detailNpmFileSources: []`（不再从 jsDelivr/unpkg/npmmirror 拉取未安装插件详情）；`dsh-sdk-minimal` 删除 DeepSeek 接入与上传行，改用本地无密钥 `llm-pi-ai`；模型请求 `User-Agent` 改为 `my-personal-agent/<version>`（去掉上游仓库 URL 与 profile 后缀） |
 | 反馈 | `dsh-base` 删除 `command-feedback`（`/feedback`），`dsh-web-app` 删除 `message-feedback` 与 `ui-message-feedback`（消息点赞/点踩）：上游的反馈会触发 OTel 整段会话上传，在本 fork 中没有接收方 |
 | 网页工具 | `dsh-base` 删除 `web`、`web-fetch-http`、`tool-web`；`standard`、`ptc`、`cordis` 预设删除 `tool-web`；模型没有 `web_search` / `web_fetch` |
 | Web 界面 | `dsh-web-app` 删除 `ui-settings-account`、`ui-account-notifications`、`ui-settings-session-log`、`ui-settings-web-search`、`ui-brand-official` |

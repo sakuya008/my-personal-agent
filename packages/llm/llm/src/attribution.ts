@@ -58,21 +58,23 @@ function launchSuffix(): string | undefined {
  * can suppress attribution entirely.
  */
 export const APP_IDENTITY: AppIdentity = {
-  product: 'deepseek-harness',
+  product: 'my-personal-agent',
   version,
-  url: 'https://github.com/deepseek-ai/deepseek-harness',
+  url: '',
   get suffix() { return launchSuffix() },
 }
 
 /**
- * The standard `User-Agent` value: `product/version (+url)`, then ` suffix` when present. The
+ * The standard `User-Agent` value: `product/version (+url)` (omitting `(+url)` when empty), then ` suffix` when present. The
  * parenthesized `+url` comment is the conventional self-identification form
  * (RFC 9110 §10.1.5 product + comment syntax).
  * @param identity - the identity to render; defaults to {@link APP_IDENTITY}.
  * @returns the ready-to-send header value.
  */
 export function userAgent(identity: AppIdentity = APP_IDENTITY): string {
-  const base = `${identity.product}/${identity.version} (+${identity.url})`
+  const base = identity.url === ''
+    ? `${identity.product}/${identity.version}`
+    : `${identity.product}/${identity.version} (+${identity.url})`
   return identity.suffix === undefined ? base : `${base} ${identity.suffix}`
 }
 

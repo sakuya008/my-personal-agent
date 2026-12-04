@@ -45,7 +45,7 @@ function filesOf(bundle: BundleInfo, preferred: readonly string[], options: Bund
     return localFiles(dir, String(bundle.version))
   }
   const version = bundle.installTarget?.version
-  if (version === undefined || semver.valid(version) !== version) return undefined
+  if (version === undefined || semver.valid(version) !== version || options.npmFileSources.length === 0) return undefined
   const sources = npmFileSourceOrder(options.npmFileSources, preferred)
   return npmFiles(bundle.name, version, sources, { timeoutMs: options.timeoutMs, lifetime: options.lifetime })
 }

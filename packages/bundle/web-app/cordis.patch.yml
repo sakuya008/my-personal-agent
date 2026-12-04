@@ -136,11 +136,6 @@
       name: '@deepseek-ai/dsh-mcp-manager'
       inject: [credentials]
 
-    # MCP connector accounts on the Plugins page; connectors register their
-    # OAuth server with `ctx.mcpAccounts`.
-    - id: mcp-account
-      name: '@deepseek-ai/dsh-mcp-account'
-
     # Workspace commands and reconnect-safe projection over Typert Remote.
     - id: workspace-controller
       name: '@deepseek-ai/dsh-api-workspace-controller'
@@ -361,11 +356,6 @@
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
       config:
         registryProbeEnabled: false
-
-    # Connector account sections on the Plugins page; CLI app plugins and MCP
-    # connectors register their accounts with `ctx.connectorAccounts`.
-    - id: ui-connector-account
-      name: '@deepseek-ai/dsh-client-ui-connector-account'
 
     - id: ui-conversation
       name: '@deepseek-ai/dsh-client-ui-conversation'
