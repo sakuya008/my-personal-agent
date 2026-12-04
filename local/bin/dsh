@@ -12,4 +12,7 @@ export DSH_TELEMETRY_DISABLED=1
 # tsx reads tsconfig from the working directory; workspace imports need the repository's paths.
 export TSX_TSCONFIG_PATH="$repo/tsconfig.json"
 
+# Bare `dsh` opens the terminal UI (the tui profile with the my-personal-agent-tui plugin).
+[ "$#" -eq 0 ] && set -- tui
+
 exec "$node" --import "file://$repo/node_modules/tsx/dist/esm/index.mjs" "$repo/apps/cli/src/bin.ts" "$@"

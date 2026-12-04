@@ -10,6 +10,7 @@
 |---|---|
 | DeepSeek 模型接入 | `dsh-base` 删除 `llm-deepseek`、`llm-deepseek-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek`、`web-search-deepseek`、`web-deepseek-api`；`dsh-headless` 删除对应的禁用行 |
 | 默认模型 | `agent-default-model` 与 `dsh-acp-app` 指向 `llm-pi-ai` 自带的无密钥路由 `local`（`http://127.0.0.1:8080/v1`）；profile 自己的 `providers` 字典会整体替换它 |
+| 反馈 | `dsh-base` 删除 `command-feedback`（`/feedback`），`dsh-web-app` 删除 `message-feedback` 与 `ui-message-feedback`（消息点赞/点踩）：上游的反馈会触发 OTel 整段会话上传，在本 fork 中没有接收方 |
 | 网页工具 | `dsh-base` 删除 `web`、`web-fetch-http`、`tool-web`；`standard`、`ptc`、`cordis` 预设删除 `tool-web`；模型没有 `web_search` / `web_fetch` |
 | Web 界面 | `dsh-web-app` 删除 `ui-settings-account`、`ui-account-notifications`、`ui-settings-session-log`、`ui-settings-web-search`、`ui-brand-official` |
 | 品牌 | 侧栏、首屏、标签页图标与 PWA 图标改用 `BrandMark`（`ui-primitives`）：一束中子沿对角线击穿实心圆形癌细胞（同心圆细胞核），由 [`icon/gen-mark.py`](icon/gen-mark.py) 生成；去掉首屏鲸鱼动画、DeepSeek 标语与"预览版"徽章；界面文案中的 DSH / DeepSeek Harness 改为产品名；PWA 清单与 `index.html` 改名 |
@@ -29,7 +30,7 @@
 | Node | mise 的 26.14.0，与安装依赖时的版本一致；升级 Node 后需重新 `pnpm install` |
 | 环境 | 设置 `DSH_TELEMETRY_DISABLED=1` 与 `TSX_TSCONFIG_PATH`（tsx 从工作目录读取 tsconfig，工作区导入需要仓库的 paths） |
 
-终端命令 `dsh` 即此启动器：`~/.local/bin/dsh` 是指向它的符号链接；Omarchy 在 `/etc/mise/conf.d/omarchy-tools.toml` 中以 `auto_update = "4h"` 安装的官方 `npm:@deepseek-ai/dsh` 由 `~/.config/mise/config.toml` 的 `disable_tools` 屏蔽，不再进入 PATH 或自动更新。`dsh plugin …` 需要 PATH 上有 pnpm。
+终端命令 `dsh` 即此启动器，不带参数时打开终端界面（`dsh tui`）：`~/.local/bin/dsh` 是指向它的符号链接；Omarchy 在 `/etc/mise/conf.d/omarchy-tools.toml` 中以 `auto_update = "4h"` 安装的官方 `npm:@deepseek-ai/dsh` 由 `~/.config/mise/config.toml` 的 `disable_tools` 屏蔽，不再进入 PATH 或自动更新。`dsh plugin …` 需要 PATH 上有 pnpm。
 
 systemd 用户服务 `~/.config/systemd/user/my-personal-agent.service` 用此启动器运行 `dsh web --no-open --port 3080`，工作目录（新会话的默认工作区）为 `~/Work`，开机自启，不加载 `~/.config/dsh/env`。服务占用 3080 端口，终端中另起 Web 端需加 `--port`。
 
@@ -50,6 +51,10 @@ systemctl --user restart my-personal-agent
 ```sh
 systemctl --user disable --now my-personal-agent && systemctl --user enable --now dsh-web
 ```
+
+## 终端界面
+
+终端界面是独立插件 [`plugins/tui`](../plugins/tui)（包名 `my-personal-agent-tui`），用 `dsh plugin --profile tui add ./plugins/tui` 安装到 `tui` profile。`dsh` 不带参数时即运行 `dsh tui`。功能、按键与结构见插件的 README。
 
 ## Omarchy 状态栏
 

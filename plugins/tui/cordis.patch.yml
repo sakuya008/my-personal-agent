@@ -1,0 +1,27 @@
+# The my-personal-agent-tui bundle patch: an interactive terminal front end directly over
+# dsh-base. It mounts no Host, HTTP server, Web runtime, or browser plugin. The
+# tui-app row renders an Ink application on the controlling terminal, creates or
+# resumes one Agent through the core registry, and answers approval requests
+# in place.
+
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are a coding agent powered by the {{model}} model.
+
+# Resume reads the registry's projection. An earlier bundle may supply its default.
+- id: agent-preset-registry
+  disabled: false
+
+- insert:
+    - id: tui-app
+      name: my-personal-agent-tui
+
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()
+
+# Live reloads would remount the terminal application mid-conversation.
+- id: hmr
+  disabled: true
