@@ -20,10 +20,12 @@ import { displayWidth, Inline, Markdown } from './markdown.tsx'
  * regions stay strictly below the terminal viewport height and never stamp duplicates into scrollback.
  */
 function estimateLineRows(line: string, maxCols: number): number {
-  const cols = Math.max(20, maxCols)
+  // Reserve ~22% column slack for word-boundary wrapping (Latin/number tokens, quotes, list indents).
+  const cols = Math.max(16, Math.floor(Math.max(20, maxCols) * 0.78))
   let rows = Math.max(1, Math.ceil(Math.max(1, displayWidth(line)) / cols))
   if (/^#{1,6}\s/.test(line)) rows += 1
-  if (/^\s*```/.test(line)) rows += 1
+  if (/^\s*```/.test(line)) rows += 2
+  if (/^\s*\|.*\|\s*$/.test(line)) rows += 1
   if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line)) rows += 3
   return rows
 }
@@ -386,25 +388,28 @@ export function StreamView({ text, reasoning, verbose = false, maxRows = 12, max
   maxRows?: number
   maxCols?: number
 }): ReactNode {
+  const hardRows = Math.max(3, maxRows)
   if (text.trim() !== '') {
-    const { text: visible, omittedLines } = tailVisualLines(text, maxRows, maxCols - 4)
+    const { text: visible, omittedLines } = tailVisualLines(text, Math.max(2, hardRows - 2), maxCols - 6)
     return (
-      <Box marginTop={1} flexDirection="column">
+      <Box marginTop={1} flexDirection="column" width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
         {omittedLines > 0 && (
-          <Text color={theme.dim}>  ↑ {omittedLines} earlier {omittedLines === 1 ? 'line' : 'lines'} streaming (full reply prints on completion)</Text>
+          <Text color={theme.dim} wrap="truncate-end">
+            {'  ↑ '}{omittedLines} earlier {omittedLines === 1 ? 'line' : 'lines'} streaming (full reply prints on completion)
+          </Text>
         )}
-        <Box>
-          <Text color={theme.cell}>● </Text>
-          <Box flexGrow={1} flexDirection="column"><Markdown text={visible} /></Box>
+        <Box width={Math.max(20, maxCols)}>
+          <Box flexShrink={0}><Text color={theme.cell}>● </Text></Box>
+          <Box flexGrow={1} flexShrink={1} width={Math.max(16, maxCols - 4)} flexDirection="column"><Markdown text={visible} /></Box>
         </Box>
       </Box>
     )
   }
   if (reasoning.trim() === '') return null
-  const reasoningBudget = Math.min(verbose ? 14 : 3, Math.max(2, maxRows - 1))
-  const { text: tail } = tailVisualLines(reasoning.trim(), reasoningBudget, maxCols - 4)
+  const reasoningBudget = Math.min(verbose ? 14 : 3, Math.max(2, hardRows - 1))
+  const { text: tail } = tailVisualLines(reasoning.trim(), reasoningBudget, maxCols - 6)
   return (
-    <Box marginTop={1} flexDirection="column">
+    <Box marginTop={1} flexDirection="column" width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
       <Text color={theme.dim} italic>✻ thinking{verbose ? ' (expanded)' : ''}</Text>
       <Box marginLeft={2}><Text color={theme.dim} italic>{tail}</Text></Box>
     </Box>
@@ -427,13 +432,14 @@ export function DetailPanel({ items, maxRows = 12, maxCols = 80 }: {
   const details = items.slice(start).filter((item): item is Extract<Item, { kind: 'thinking' | 'tool' }> =>
     item.kind === 'thinking' || (item.kind === 'tool' && (item.fullOutput !== '' || item.output !== '')))
   if (details.length === 0) return null
+  const hardRows = Math.max(4, maxRows)
   const combined = details.map(item => item.kind === 'thinking'
     ? `✻ thinking\n${item.text.trim()}`
     : `● ${toolTitle(item.name)}(${item.summary})\n${item.fullOutput || item.output}`).join('\n\n')
-  const { text: bounded, omittedLines } = tailVisualLines(combined, Math.max(4, maxRows - 3), maxCols - 6)
+  const { text: bounded, omittedLines } = tailVisualLines(combined, Math.max(2, hardRows - 4), maxCols - 6)
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
-      <Text>
+    <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={hardRows} overflowY="hidden">
+      <Text wrap="truncate-end">
         <Text color={theme.beam} bold>◆ Expanded details</Text>
         <Text color={theme.dim}>
           {'  (latest turn · ctrl+o to collapse'}
@@ -672,7 +678,7 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
       </Text>
       <Inline text={item.question} />
       {detailView !== null && (
-        <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
+        <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={Math.max(4, maxDetailRows)} overflowY="hidden">
           <Markdown text={detailView.text} />
           {detailView.omittedLines > 0 && (
             <Text color={theme.dim}>… ({detailView.omittedLines} more lines omitted to fit terminal)</Text>

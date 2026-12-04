@@ -242,8 +242,8 @@ export function PromptInput({
       ? '⚡ Steer next step immediately… (tab switches to queue)'
       : '⏳ Queue for next turn… (tab switches to steer)')
     : attachments.length > 0
-      ? 'Add a note, or press enter to send attachments (backspace removes last)'
-      : 'Ask anything · / commands · @ files · ctrl+v paste image · ctrl+o details'
+      ? 'Add a note, or enter to send attachments'
+      : 'Ask anything · / commands · @ files · ctrl+v paste'
   const borderColor = !active
     ? theme.border
     : busy

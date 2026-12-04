@@ -105,9 +105,14 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   const workRows = (state.goal !== null ? 1 : 0)
     + (state.todos.some(item => item.status !== 'completed') ? Math.min(state.todos.length, 6) + 2 : 0)
     + (state.jobs.length > 0 ? 1 : 0)
-  const chromeRows = 12 + state.live.length * 2 + state.inbox.length + workRows
+  const chromeRows = 14 + state.live.length * 2 + state.inbox.length + workRows
     + (state.pendingAttachments.length > 0 ? 1 : 0)
   const dynamicBudget = Math.max(4, termRows - chromeRows)
+  const dynamicMaxHeight = Math.max(8, termRows - 2)
+  // Reserve 2 columns of horizontal safety margin + hard X/Y clip so Ink/wrap-ansi CJK width
+  // off-by-ones or wide tables can NEVER trigger terminal hardware line-wrapping (which desyncs
+  // Ink's cursor-up row count and stamps duplicate lines into scrollback on every frame).
+  const dynamicMaxWidth = Math.max(20, termCols - 2)
 
   useInput((input, key) => {
     if (key.ctrl && input === 'd') {
@@ -215,6 +220,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           )
           : <ItemView key={item.id} item={item} verbose={state.verbose} />}
       </Static>
+      <Box flexDirection="column" width={dynamicMaxWidth} maxHeight={dynamicMaxHeight} overflowX="hidden" overflowY="hidden">
       {state.live.map(item => <ItemView key={item.id} item={item} verbose={state.verbose} />)}
       {state.stream !== null && (
         <StreamView
@@ -222,11 +228,11 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           reasoning={state.stream.reasoning}
           verbose={state.verbose}
           maxRows={dynamicBudget}
-          maxCols={termCols}
+          maxCols={dynamicMaxWidth}
         />
       )}
       {state.verbose && !picking && state.stream === null && (
-        <DetailPanel items={state.done} maxRows={dynamicBudget} maxCols={termCols} />
+        <DetailPanel items={state.done} maxRows={dynamicBudget} maxCols={dynamicMaxWidth} />
       )}
       {state.busy && state.approval === null && state.question === null && (
         <Status
@@ -255,7 +261,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           checked={checked}
           custom={custom}
           maxDetailRows={Math.max(4, termRows - 16)}
-          maxCols={termCols}
+          maxCols={dynamicMaxWidth}
         />
       )}
       <Box marginTop={1} flexDirection="column">
@@ -307,6 +313,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           activeJobs={state.jobs.length}
           verbose={state.verbose}
         />
+      </Box>
       </Box>
     </Box>
   )
