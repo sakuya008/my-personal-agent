@@ -12,7 +12,76 @@ import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type { ContextUsage, GoalBanner, InboxEntry, Item, JobSummary, ModelChoice, PendingApproval, ResumeChoice } from '../engine.ts'
 import { markCells, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
-import { Inline, Markdown } from './markdown.tsx'
+import { displayWidth, Inline, Markdown } from './markdown.tsx'
+
+/**
+ * Estimate how many terminal rows one Markdown source line may occupy after wrapping and block
+ * chrome (heading margin, code-block border, table rules). Slightly conservative so dynamic Ink
+ * regions stay strictly below the terminal viewport height and never stamp duplicates into scrollback.
+ */
+function estimateLineRows(line: string, maxCols: number): number {
+  const cols = Math.max(20, maxCols)
+  let rows = Math.max(1, Math.ceil(Math.max(1, displayWidth(line)) / cols))
+  if (/^#{1,6}\s/.test(line)) rows += 1
+  if (/^\s*```/.test(line)) rows += 1
+  if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line)) rows += 3
+  return rows
+}
+
+/** Keep the trailing lines of `text` that fit within `maxRows` visual terminal rows. */
+export function tailVisualLines(text: string, maxRows: number, maxCols: number): {
+  readonly text: string
+  readonly omittedLines: number
+} {
+  const budget = Math.max(2, maxRows)
+  const cols = Math.max(20, maxCols)
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  let used = 0
+  let start = lines.length
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const cost = estimateLineRows(lines[i]!, cols)
+    if (used + cost > budget) break
+    used += cost
+    start = i
+  }
+  if (start === 0) return { text, omittedLines: 0 }
+  if (start === lines.length) {
+    // Even the last single line exceeds the row budget: keep its tail characters.
+    const last = lines.at(-1) ?? ''
+    const maxChars = Math.max(20, Math.floor((budget * cols) / 2))
+    const slice = last.length > maxChars ? `…${last.slice(-(maxChars - 1))}` : last
+    return { text: slice, omittedLines: Math.max(1, lines.length - 1) }
+  }
+  const omitted = lines.slice(0, start)
+  const kept = lines.slice(start)
+  // If we cut inside an open fenced code block, reopen the fence so Markdown stays balanced.
+  const openFences = omitted.filter(line => /^\s*```/.test(line)).length
+  const prefix = openFences % 2 === 1 ? '```\n' : ''
+  return { text: `${prefix}${kept.join('\n')}`, omittedLines: start }
+}
+
+/** Keep the leading lines of `text` that fit within `maxRows` visual terminal rows. */
+function headVisualLines(text: string, maxRows: number, maxCols: number): {
+  readonly text: string
+  readonly omittedLines: number
+} {
+  const budget = Math.max(2, maxRows)
+  const cols = Math.max(20, maxCols)
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  let used = 0
+  let end = 0
+  for (let i = 0; i < lines.length; i++) {
+    const cost = estimateLineRows(lines[i]!, cols)
+    if (used + cost > budget) break
+    used += cost
+    end = i + 1
+  }
+  if (end >= lines.length) return { text, omittedLines: 0 }
+  const kept = lines.slice(0, Math.max(1, end))
+  const openFences = kept.filter(line => /^\s*```/.test(line)).length
+  const suffix = openFences % 2 === 1 ? '\n```' : ''
+  return { text: `${kept.join('\n')}${suffix}`, omittedLines: lines.length - kept.length }
+}
 
 
 /**
@@ -255,19 +324,32 @@ export function Status({ startedAt, outputTokens }: { startedAt: number | null; 
   )
 }
 
-/** Reasoning or text that is still streaming for the current attempt. */
-export function StreamView({ text, reasoning, verbose = false }: { text: string; reasoning: string; verbose?: boolean }): ReactNode {
+/** Reasoning or text that is still streaming for the current attempt, bounded to the viewport. */
+export function StreamView({ text, reasoning, verbose = false, maxRows = 12, maxCols = 80 }: {
+  text: string
+  reasoning: string
+  verbose?: boolean
+  /** Visual row budget so the dynamic Ink frame never overflows the terminal viewport. */
+  maxRows?: number
+  maxCols?: number
+}): ReactNode {
   if (text.trim() !== '') {
+    const { text: visible, omittedLines } = tailVisualLines(text, maxRows, maxCols - 4)
     return (
-      <Box marginTop={1}>
-        <Text color={theme.cell}>● </Text>
-        <Box flexGrow={1} flexDirection="column"><Markdown text={text} /></Box>
+      <Box marginTop={1} flexDirection="column">
+        {omittedLines > 0 && (
+          <Text color={theme.dim}>  ↑ {omittedLines} earlier {omittedLines === 1 ? 'line' : 'lines'} streaming (full reply prints on completion)</Text>
+        )}
+        <Box>
+          <Text color={theme.cell}>● </Text>
+          <Box flexGrow={1} flexDirection="column"><Markdown text={visible} /></Box>
+        </Box>
       </Box>
     )
   }
   if (reasoning.trim() === '') return null
-  const lines = reasoning.trim().split('\n')
-  const tail = lines.slice(verbose ? -16 : -3).join('\n')
+  const reasoningBudget = Math.min(verbose ? 14 : 3, Math.max(2, maxRows - 1))
+  const { text: tail } = tailVisualLines(reasoning.trim(), reasoningBudget, maxCols - 4)
   return (
     <Box marginTop={1} flexDirection="column">
       <Text color={theme.dim} italic>✻ thinking{verbose ? ' (expanded)' : ''}</Text>
@@ -277,7 +359,11 @@ export function StreamView({ text, reasoning, verbose = false }: { text: string;
 }
 
 /** Expandable panel shown on Ctrl+O revealing full thinking and tool output of the latest turn. */
-export function DetailPanel({ items }: { items: readonly Item[] }): ReactNode {
+export function DetailPanel({ items, maxRows = 12, maxCols = 80 }: {
+  items: readonly Item[]
+  maxRows?: number
+  maxCols?: number
+}): ReactNode {
   let start = 0
   for (let i = items.length - 1; i >= 0; i--) {
     if (items[i]!.kind === 'user') {
@@ -288,33 +374,21 @@ export function DetailPanel({ items }: { items: readonly Item[] }): ReactNode {
   const details = items.slice(start).filter((item): item is Extract<Item, { kind: 'thinking' | 'tool' }> =>
     item.kind === 'thinking' || (item.kind === 'tool' && (item.fullOutput !== '' || item.output !== '')))
   if (details.length === 0) return null
+  const combined = details.map(item => item.kind === 'thinking'
+    ? `✻ thinking\n${item.text.trim()}`
+    : `● ${toolTitle(item.name)}(${item.summary})\n${item.fullOutput || item.output}`).join('\n\n')
+  const { text: bounded, omittedLines } = tailVisualLines(combined, Math.max(4, maxRows - 3), maxCols - 6)
   return (
     <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
       <Text>
         <Text color={theme.beam} bold>◆ Expanded details</Text>
-        <Text color={theme.dim}>  (latest turn · ctrl+o to collapse)</Text>
+        <Text color={theme.dim}>
+          {'  (latest turn · ctrl+o to collapse'}
+          {omittedLines > 0 ? ` · ↑ ${omittedLines} earlier lines` : ''}
+          {')'}
+        </Text>
       </Text>
-      {details.map(item => (
-        item.kind === 'thinking'
-          ? (
-            <Box key={item.id} marginTop={1} flexDirection="column">
-              <Text color={theme.cell} italic>✻ thinking</Text>
-              <Box marginLeft={2}><Text color={theme.dim} italic>{item.text.trim()}</Text></Box>
-            </Box>
-          )
-          : (
-            <Box key={item.id} marginTop={1} flexDirection="column">
-              <Text>
-                <Text color={item.status === 'error' ? theme.error : theme.ok}>● </Text>
-                <Text bold color={theme.text}>{toolTitle(item.name)}</Text>
-                <Text color={theme.dim}>({item.summary})</Text>
-              </Text>
-              <Box marginLeft={2}>
-                <Text color={item.status === 'error' ? theme.error : theme.dim}>{item.fullOutput || item.output}</Text>
-              </Box>
-            </Box>
-          )
-      ))}
+      <Text color={theme.dim}>{bounded}</Text>
     </Box>
   )
 }
@@ -517,7 +591,7 @@ export function ResumePicker({ choices, selected }: { choices: readonly ResumeCh
 export const CUSTOM_REPLY = 'Type something else…'
 
 /** One question from the agent: a plan review or an ask_user_question item. */
-export function QuestionPrompt({ item, position, total, selected, checked, custom }: {
+export function QuestionPrompt({ item, position, total, selected, checked, custom, maxDetailRows = 12, maxCols = 80 }: {
   item: AskUserQuestionItem
   /** Zero-based index of this question among the pending ones. */
   position: number
@@ -528,10 +602,15 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
   checked: ReadonlySet<number>
   /** Free-text reply being typed, or null while choosing. */
   custom: string | null
+  maxDetailRows?: number
+  maxCols?: number
 }): ReactNode {
   const options = item.options ?? []
   const review = item.intent?.kind === 'plan-review'
   const rows = [...options.map(option => option.label), CUSTOM_REPLY]
+  const detailView = item.detail !== undefined && item.detail.trim() !== ''
+    ? headVisualLines(item.detail, maxDetailRows, maxCols - 6)
+    : null
   return (
     <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={review ? theme.cell : theme.beam} paddingX={1}>
       <Text>
@@ -539,9 +618,12 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
         {total > 1 && <Text color={theme.dim}>  ({position + 1}/{total})</Text>}
       </Text>
       <Inline text={item.question} />
-      {item.detail !== undefined && item.detail.trim() !== '' && (
+      {detailView !== null && (
         <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
-          <Markdown text={item.detail} />
+          <Markdown text={detailView.text} />
+          {detailView.omittedLines > 0 && (
+            <Text color={theme.dim}>… ({detailView.omittedLines} more lines omitted to fit terminal)</Text>
+          )}
         </Box>
       )}
       <Text> </Text>

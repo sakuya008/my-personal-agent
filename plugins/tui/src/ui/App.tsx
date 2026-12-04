@@ -5,7 +5,7 @@
  * streaming text, working line), the prompt or a picker, and the footer. Owns the global keys.
  * @module my-personal-agent-tui/ui/App
  */
-import { Box, Static, useInput } from 'ink'
+import { Box, Static, useInput, useWindowSize } from 'ink'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions'
 import type { TuiEngine } from '../engine.ts'
@@ -38,6 +38,7 @@ interface AppProps {
 /** The whole terminal application. */
 export function App({ engine, version, background, history, onHistory, onExit }: AppProps): ReactNode {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
+  const { rows: termRows, columns: termCols } = useWindowSize()
   const [choice, setChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
   const [hint, setHint] = useState<string | null>(null)
@@ -98,6 +99,14 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   }
 
   const picking = state.approval !== null || state.resumeChoices !== null || state.modelChoices !== null || state.question !== null
+  // Keep dynamic Ink regions strictly below the terminal height so overflowing frames never stamp
+  // duplicate copies of top lines into terminal scrollback on every streaming redraw.
+  const workRows = (state.goal !== null ? 1 : 0)
+    + (state.todos.some(item => item.status !== 'completed') ? Math.min(state.todos.length, 6) + 2 : 0)
+    + (state.jobs.length > 0 ? 1 : 0)
+  const chromeRows = 12 + state.live.length * 2 + state.inbox.length + workRows
+    + (state.pendingAttachments.length > 0 ? 1 : 0)
+  const dynamicBudget = Math.max(4, termRows - chromeRows)
 
   useInput((input, key) => {
     if (key.ctrl && input === 'd') {
@@ -206,8 +215,18 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           : <ItemView key={item.id} item={item} verbose={state.verbose} />}
       </Static>
       {state.live.map(item => <ItemView key={item.id} item={item} verbose={state.verbose} />)}
-      {state.stream !== null && <StreamView text={state.stream.text} reasoning={state.stream.reasoning} verbose={state.verbose} />}
-      {state.verbose && !picking && <DetailPanel items={state.done} />}
+      {state.stream !== null && (
+        <StreamView
+          text={state.stream.text}
+          reasoning={state.stream.reasoning}
+          verbose={state.verbose}
+          maxRows={dynamicBudget}
+          maxCols={termCols}
+        />
+      )}
+      {state.verbose && !picking && state.stream === null && (
+        <DetailPanel items={state.done} maxRows={dynamicBudget} maxCols={termCols} />
+      )}
       {state.busy && state.approval === null && state.question === null && <Status startedAt={state.turnStartedAt} outputTokens={state.outputTokens} />}
       {state.approval !== null && <ApprovalPrompt approval={state.approval} selected={choice} />}
       {state.resumeChoices !== null && <ResumePicker choices={state.resumeChoices} selected={choice} />}
@@ -228,6 +247,8 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           selected={choice}
           checked={checked}
           custom={custom}
+          maxDetailRows={Math.max(4, termRows - 16)}
+          maxCols={termCols}
         />
       )}
       <Box marginTop={1} flexDirection="column">
