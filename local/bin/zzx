@@ -12,6 +12,17 @@ export DSH_TELEMETRY_DISABLED=1
 # tsx reads tsconfig from the working directory; workspace imports need the repository's paths.
 export TSX_TSCONFIG_PATH="$repo/tsconfig.json"
 
+# Consume TUI subagent toggles (`--subagents` / `--no-subagents`) before forwarding args.
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --subagents) export ZZX_SUBAGENTS=1 ;;
+    --no-subagents) export ZZX_SUBAGENTS=0 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]}"
+
 # Bare `zzx` (or TUI resume flags) opens the terminal UI (the tui profile with my-personal-agent-tui).
 if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" ]]; then
   set -- tui "$@"

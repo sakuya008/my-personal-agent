@@ -10,7 +10,20 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions'
 import type { TuiEngine } from '../engine.ts'
 import { PromptInput } from './input.tsx'
-import { ApprovalPrompt, Footer, Header, ItemView, QuestionPrompt, ResumePicker, Status, StreamView } from './views.tsx'
+import {
+  ApprovalPrompt,
+  DetailPanel,
+  Footer,
+  Header,
+  InboxDock,
+  ItemView,
+  ModelPicker,
+  QuestionPrompt,
+  ResumePicker,
+  Status,
+  StreamView,
+  WorkPanel,
+} from './views.tsx'
 
 interface AppProps {
   readonly engine: TuiEngine
@@ -26,6 +39,7 @@ interface AppProps {
 export function App({ engine, version, background, history, onHistory, onExit }: AppProps): ReactNode {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
   const [choice, setChoice] = useState(0)
+  const [effortIndex, setEffortIndex] = useState(0)
   const [hint, setHint] = useState<string | null>(null)
   const exitArmed = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -36,6 +50,15 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   const [answers, setAnswers] = useState<AskUserQuestionAnswerItem[]>([])
 
   useEffect(() => { setChoice(0) }, [state.approval, state.resumeChoices])
+  useEffect(() => {
+    const models = state.modelChoices
+    if (models === null) return
+    const currentIdx = Math.max(0, models.findIndex(item => item.provider === state.provider && item.model === state.model))
+    setChoice(currentIdx)
+    const efforts = models[currentIdx]?.efforts ?? []
+    const eIdx = state.effort === undefined ? -1 : efforts.findIndex(level => String(level) === state.effort)
+    setEffortIndex(eIdx >= 0 ? eIdx : Math.max(0, efforts.length - 1))
+  }, [state.modelChoices, state.provider, state.model, state.effort])
   useEffect(() => {
     setChoice(0)
     setQuestionIndex(0)
@@ -74,11 +97,16 @@ export function App({ engine, version, background, history, onHistory, onExit }:
     exitArmed.current = setTimeout(() => { exitArmed.current = undefined }, 1500)
   }
 
-  const picking = state.approval !== null || state.resumeChoices !== null || state.question !== null
+  const picking = state.approval !== null || state.resumeChoices !== null || state.modelChoices !== null || state.question !== null
 
   useInput((input, key) => {
     if (key.ctrl && input === 'd') {
       onExit()
+      return
+    }
+    if (key.ctrl && input === 'o') {
+      const next = engine.toggleVerbose()
+      flash(next ? 'Expanded details ON (ctrl+o to collapse)' : 'Compact view restored', 2000)
       return
     }
     if (key.tab && key.shift) {
@@ -125,6 +153,30 @@ export function App({ engine, version, background, history, onHistory, onExit }:
       }
       return
     }
+    if (state.modelChoices !== null) {
+      const models = state.modelChoices
+      const moveModel = (delta: number): void => {
+        const nextIdx = (choice + delta + models.length) % models.length
+        setChoice(nextIdx)
+        const efforts = models[nextIdx]?.efforts ?? []
+        const eIdx = state.effort === undefined ? -1 : efforts.findIndex(level => String(level) === state.effort)
+        setEffortIndex(eIdx >= 0 ? eIdx : Math.max(0, efforts.length - 1))
+      }
+      const active = models[choice]
+      if (key.upArrow) moveModel(-1)
+      else if (key.downArrow) moveModel(1)
+      else if (key.leftArrow && active !== undefined && active.efforts.length > 0) {
+        setEffortIndex(idx => (idx + active.efforts.length - 1) % active.efforts.length)
+      } else if (key.rightArrow && active !== undefined && active.efforts.length > 0) {
+        setEffortIndex(idx => (idx + 1) % active.efforts.length)
+      } else if (key.return && active !== undefined) {
+        const effort = active.efforts.length > 0 ? active.efforts[Math.min(effortIndex, active.efforts.length - 1)] : undefined
+        engine.selectModel(active, effort)
+      } else if (key.escape || (key.ctrl && input === 'c')) {
+        engine.selectModel(undefined)
+      }
+      return
+    }
     if (state.resumeChoices !== null) {
       const choices = state.resumeChoices
       if (key.upArrow) setChoice(value => (value + choices.length - 1) % choices.length)
@@ -140,14 +192,34 @@ export function App({ engine, version, background, history, onHistory, onExit }:
     <Box flexDirection="column">
       <Static items={[...state.done]}>
         {item => item.kind === 'header'
-          ? <Header key={item.id} model={state.model} effort={state.effort} cwd={state.cwd} version={version} background={background} />
-          : <ItemView key={item.id} item={item} />}
+          ? (
+            <Header
+              key={item.id}
+              model={state.model}
+              effort={state.effort}
+              cwd={state.cwd}
+              version={version}
+              background={background}
+              subagentsEnabled={state.subagentsEnabled}
+            />
+          )
+          : <ItemView key={item.id} item={item} verbose={state.verbose} />}
       </Static>
-      {state.live.map(item => <ItemView key={item.id} item={item} />)}
-      {state.stream !== null && <StreamView text={state.stream.text} reasoning={state.stream.reasoning} />}
+      {state.live.map(item => <ItemView key={item.id} item={item} verbose={state.verbose} />)}
+      {state.stream !== null && <StreamView text={state.stream.text} reasoning={state.stream.reasoning} verbose={state.verbose} />}
+      {state.verbose && !picking && <DetailPanel items={state.done} />}
       {state.busy && state.approval === null && state.question === null && <Status startedAt={state.turnStartedAt} outputTokens={state.outputTokens} />}
       {state.approval !== null && <ApprovalPrompt approval={state.approval} selected={choice} />}
       {state.resumeChoices !== null && <ResumePicker choices={state.resumeChoices} selected={choice} />}
+      {state.modelChoices !== null && (
+        <ModelPicker
+          choices={state.modelChoices}
+          selected={choice}
+          effortIndex={effortIndex}
+          currentProvider={state.provider}
+          currentModel={state.model}
+        />
+      )}
       {state.question !== null && state.question.items[questionIndex] !== undefined && (
         <QuestionPrompt
           item={state.question.items[questionIndex]!}
@@ -159,6 +231,8 @@ export function App({ engine, version, background, history, onHistory, onExit }:
         />
       )}
       <Box marginTop={1} flexDirection="column">
+        <WorkPanel goal={state.goal} todos={state.todos} jobs={state.jobs} />
+        <InboxDock items={state.inbox} />
         <PromptInput
           active={!picking}
           busy={state.busy}
@@ -166,9 +240,9 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           commands={engine.commands()}
           history={history}
           attachments={state.pendingAttachments}
-          onSubmit={(text) => {
+          onSubmit={(text, delivery) => {
             onHistory(text)
-            void engine.submit(text).then((outcome) => { if (outcome === 'exit') onExit() }, (error: unknown) => { engine.reportError(error) })
+            void engine.submit(text, delivery).then((outcome) => { if (outcome === 'exit') onExit() }, (error: unknown) => { engine.reportError(error) })
           }}
           onAttachFiles={(paths) => {
             const count = engine.attachFiles(paths)
@@ -195,7 +269,16 @@ export function App({ engine, version, background, history, onHistory, onExit }:
             else requestExit()
           }}
         />
-        <Footer mode={state.mode} hint={hint} model={state.model} />
+        <Footer
+          mode={state.mode}
+          hint={hint}
+          model={state.model}
+          contextUsage={state.contextUsage}
+          planActive={state.planActive}
+          goal={state.goal}
+          activeJobs={state.jobs.length}
+          verbose={state.verbose}
+        />
       </Box>
     </Box>
   )

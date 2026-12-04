@@ -79,7 +79,7 @@ function Table({ header, align, rows }: { header: string[]; align: ('left' | 'ri
         <Text key={column}>
           <Text color={theme.border}>{column === 0 ? '│ ' : ' │ '}</Text>
           {bold
-            ? <Text bold color={theme.cell}>{pad(visibleText(row[column] ?? ''), width, align[column] ?? 'left')}</Text>
+            ? <Text bold color={theme.strong}>{pad(visibleText(row[column] ?? ''), width, align[column] ?? 'left')}</Text>
             : <Inline text={pad(row[column] ?? '', width, align[column] ?? 'left')} />}
         </Text>
       ))}
@@ -173,11 +173,11 @@ export function Inline({ text, color }: { text: string; color?: string }): React
     if (index > last) parts.push(text.slice(last, index))
     const token = match[0]
     if (token.startsWith('`')) parts.push(<Text key={key++} color={theme.code}>{token.slice(1, -1)}</Text>)
-    else if (token.startsWith('**') || token.startsWith('__')) parts.push(<Text key={key++} bold>{token.slice(2, -2)}</Text>)
+    else if (token.startsWith('**') || token.startsWith('__')) parts.push(<Text key={key++} bold color={theme.strong}>{token.slice(2, -2)}</Text>)
     else if (token.startsWith('[')) {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!
-      parts.push(<Text key={key++} color={theme.beam} underline>{link[1]}</Text>)
-    } else parts.push(<Text key={key++} italic>{token.slice(1, -1)}</Text>)
+      parts.push(<Text key={key++} color={theme.cell} underline>{link[1]}</Text>)
+    } else parts.push(<Text key={key++} italic color={theme.text}>{token.slice(1, -1)}</Text>)
     last = index + token.length
   }
   if (last < text.length) parts.push(text.slice(last))
@@ -198,15 +198,19 @@ export function Markdown({ text }: { text: string }): ReactNode {
             return (
               <Box key={index} flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginY={0}>
                 {block.lang !== '' && <Text color={theme.dim}>{block.lang}</Text>}
-                {block.lines.map((line, row) => <Text key={row} color={theme.code}>{line === '' ? ' ' : line}</Text>)}
+                {block.lines.map((line, row) => <Text key={row} color={theme.codeBlock}>{line === '' ? ' ' : line}</Text>)}
               </Box>
             )
           case 'heading':
-            return <Text key={index} bold color={block.level <= 2 ? theme.beam : theme.cell}>{block.text}</Text>
+            return (
+              <Box key={index} marginTop={index > 0 ? 1 : 0}>
+                <Text bold color={block.level <= 2 ? theme.strong : theme.cell}>{block.text}</Text>
+              </Box>
+            )
           case 'item':
             return (
               <Box key={index} marginLeft={block.depth * 2}>
-                <Text color={theme.cell}>{block.marker} </Text>
+                <Text color={theme.dim}>{block.marker} </Text>
                 <Box flexGrow={1}><Inline text={block.text} /></Box>
               </Box>
             )

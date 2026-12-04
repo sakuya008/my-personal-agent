@@ -29,12 +29,14 @@ export const name = 'tui-app'
 /** Core services required before the first Agent can be created. */
 export const inject = ['agentDefaultModel', 'agents', 'sessions']
 
-const USAGE = `Usage: zzx [--continue | --resume <session-id>]
+const USAGE = `Usage: zzx [--continue | --resume <session-id>] [--subagents | --no-subagents]
 
 Interactive terminal UI for my personal agent.
 
   -c, --continue        resume the newest conversation in this directory
   -r, --resume <id>     resume the conversation with this session id
+  --subagents           enable subagent and workflow delegation tools
+  --no-subagents        disable subagent tools (default, matching Web nosub)
   -h, --help            show this help
 `
 

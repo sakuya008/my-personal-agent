@@ -1,7 +1,7 @@
 /**
- * The header logo: "ZZX" in ANSI Shadow block letters. Solid blocks take a left-to-right gradient
- * from Cherenkov blue to coral; the box-drawing shadow takes the same hue blended toward the
- * terminal background.
+ * The header logo: "ZZX" in ANSI Shadow block letters. Solid blocks take a refined left-to-right
+ * gradient from platinum silver to steel blue; the box-drawing shadow takes the same hue blended
+ * toward the terminal background.
  * @module my-personal-agent-tui/mark
  */
 
@@ -18,10 +18,10 @@ const LETTERS: Readonly<Record<string, readonly string[]>> = {
   X: ['██╗  ██╗', '╚██╗██╔╝', ' ╚███╔╝ ', ' ██╔██╗ ', '██╔╝ ██╗', '╚═╝  ╚═╝'],
 }
 const WORD = 'ZZX'
-const FROM = '#46c8ff'
-const TO = '#ff7a6b'
+const FROM = '#e5e9f0'
+const TO = '#7b9bc4'
 /** How far shadow strokes move toward the background. */
-const SHADOW_FADE = 0.45
+const SHADOW_FADE = 0.52
 
 /**
  * Parse `#rrggbb`.

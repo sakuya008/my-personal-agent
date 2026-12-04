@@ -5,10 +5,11 @@
  * @module my-personal-agent-tui/ui/input
  */
 import { Box, Text, useInput, usePaste } from 'ink'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { extractDroppedFilePaths, formatBytes, type PendingAttachment } from '../attachments.ts'
-import type { CommandChoice } from '../engine.ts'
+import type { CommandChoice, SendDelivery } from '../engine.ts'
 import { theme } from '../theme.ts'
+import { matchWorkspaceFiles } from '../workspace.ts'
 
 /** Most commands shown at once in the completion menu. */
 const MENU_ROWS = 8
@@ -23,7 +24,7 @@ interface PromptInputProps {
   readonly history: readonly string[]
   /** Staged images and files waiting to be sent with the next prompt. */
   readonly attachments: readonly PendingAttachment[]
-  readonly onSubmit: (text: string) => void
+  readonly onSubmit: (text: string, delivery: SendDelivery) => void
   readonly onAttachFiles: (paths: readonly string[]) => void
   readonly onClipboardPaste: () => Promise<string | undefined>
   readonly onRemoveLastAttachment: () => boolean
@@ -62,18 +63,39 @@ export function PromptInput({
   const [cursor, setCursor] = useState(0)
   const [historyIndex, setHistoryIndex] = useState<number | null>(null)
   const [selected, setSelected] = useState(0)
+  const [busyDelivery, setBusyDelivery] = useState<SendDelivery>('steer')
+  const [dismissedAt, setDismissedAt] = useState<string | null>(null)
 
   const slash = /^\/\S*$/.test(value)
   const suggestions = slash ? commands.filter(command => command.name.startsWith(value.slice(1).toLowerCase())) : []
   const choice = suggestions[Math.min(selected, suggestions.length - 1)]
-  // Keep the highlighted command inside the visible window of the menu.
-  const highlighted = Math.min(selected, Math.max(0, suggestions.length - 1))
-  const windowStart = Math.max(0, Math.min(highlighted - MENU_ROWS + 1, suggestions.length - MENU_ROWS))
+
+  // `@query` workspace file completion right before the cursor (inactive when slash menu is open).
+  const atMatch = !slash ? /(?:^|\s)@([^\s]*)$/.exec(value.slice(0, cursor)) : null
+  const atQuery = atMatch !== null ? atMatch[1]! : null
+  const atToken = atQuery !== null ? `@${atQuery}` : null
+  const fileSuggestions = useMemo(
+    () => (atQuery !== null && atToken !== dismissedAt ? matchWorkspaceFiles(cwd, atQuery, 24) : []),
+    [atQuery, atToken, dismissedAt, cwd],
+  )
+  const fileChoice = fileSuggestions[Math.min(selected, fileSuggestions.length - 1)]
+
+  const menuLength = suggestions.length > 0 ? suggestions.length : fileSuggestions.length
+  // Keep the highlighted item inside the visible window of the active menu.
+  const highlighted = Math.min(selected, Math.max(0, menuLength - 1))
+  const windowStart = Math.max(0, Math.min(highlighted - MENU_ROWS + 1, menuLength - MENU_ROWS))
 
   const replace = (next: string, nextCursor = next.length): void => {
     setValue(next)
     setCursor(nextCursor)
     setSelected(0)
+    setDismissedAt(null)
+  }
+  const applyFileChoice = (filePath: string): void => {
+    if (atQuery === null) return
+    const replaceStart = cursor - atQuery.length - 1
+    const inserted = `@${filePath} `
+    replace(value.slice(0, replaceStart) + inserted + value.slice(cursor), replaceStart + inserted.length)
   }
   const insert = (text: string): void => {
     replace(value.slice(0, cursor) + text + value.slice(cursor), cursor + text.length)
@@ -81,7 +103,7 @@ export function PromptInput({
   const submit = (text: string): void => {
     replace('')
     setHistoryIndex(null)
-    onSubmit(text)
+    onSubmit(text, busy ? busyDelivery : 'followup')
   }
 
   const handlePastedText = (raw: string): void => {
@@ -114,12 +136,18 @@ export function PromptInput({
       })
       return
     }
-    if ((key.tab && key.shift) || key.escape || (key.ctrl && input === 'd')) return
+    if (key.escape && fileSuggestions.length > 0 && atToken !== null) {
+      setDismissedAt(atToken)
+      return
+    }
+    if ((key.tab && key.shift) || key.escape || (key.ctrl && (input === 'd' || input === 'o'))) return
     if (key.return) {
       if (key.meta) {
         insert('\n')
       } else if (choice !== undefined && suggestions.length > 0) {
         submit(`/${choice.name}`)
+      } else if (fileChoice !== undefined && fileSuggestions.length > 0) {
+        applyFileChoice(fileChoice)
       } else if (value.endsWith('\\') && cursor === value.length) {
         replace(`${value.slice(0, -1)}\n`)
       } else if (value.trim() !== '' || attachments.length > 0) {
@@ -129,13 +157,15 @@ export function PromptInput({
     }
     if (key.tab) {
       if (choice !== undefined) replace(`/${choice.name} `)
+      else if (fileChoice !== undefined && fileSuggestions.length > 0) applyFileChoice(fileChoice)
+      else if (busy) setBusyDelivery(mode => mode === 'steer' ? 'followup' : 'steer')
       return
     }
     const { line, column } = position(value, cursor)
     const lines = value.split('\n')
     if (key.upArrow || key.downArrow) {
-      if (suggestions.length > 0) {
-        setSelected(index => (index + (key.upArrow ? suggestions.length - 1 : 1)) % suggestions.length)
+      if (menuLength > 0) {
+        setSelected(index => (index + (key.upArrow ? menuLength - 1 : 1)) % menuLength)
         return
       }
       const moveLine = key.upArrow ? line - 1 : line + 1
@@ -208,13 +238,25 @@ export function PromptInput({
   const { line: cursorLine, column: cursorColumn } = position(value, cursor)
   const shown = value === '' ? null : value.split('\n')
   const placeholder = busy
-    ? 'Queue a follow-up message…'
+    ? (busyDelivery === 'steer'
+      ? '⚡ Steer next step immediately… (tab switches to queue)'
+      : '⏳ Queue for next turn… (tab switches to steer)')
     : attachments.length > 0
       ? 'Add a note, or press enter to send attachments (backspace removes last)'
-      : 'Ask anything · / commands · ctrl+v paste image/file · drop files'
+      : 'Ask anything · / commands · @ files · ctrl+v paste image · ctrl+o details'
+  const borderColor = !active
+    ? theme.border
+    : busy
+      ? (busyDelivery === 'steer' ? theme.cell : theme.border)
+      : theme.beam
   return (
     <Box flexDirection="column">
-      <Box borderStyle="round" borderColor={active ? (busy ? theme.border : theme.beam) : theme.border} paddingX={1} flexDirection="column">
+      <Box borderStyle="round" borderColor={borderColor} paddingX={1} flexDirection="column">
+        {busy && value !== '' && (
+          <Text color={busyDelivery === 'steer' ? theme.warn : theme.beam}>
+            {busyDelivery === 'steer' ? '⚡ Steer (tab → queue)' : '⏳ Queue (tab → steer)'}
+          </Text>
+        )}
         {attachments.length > 0 && (
           <Box flexDirection="row" flexWrap="wrap" marginBottom={0}>
             <Text color={theme.cell} bold>📎 </Text>
@@ -264,6 +306,19 @@ export function PromptInput({
           ))}
           {suggestions.length > windowStart + MENU_ROWS && (
             <Text color={theme.dim}>  ↓ {suggestions.length - windowStart - MENU_ROWS} more</Text>
+          )}
+        </Box>
+      )}
+      {suggestions.length === 0 && fileSuggestions.length > 0 && active && (
+        <Box flexDirection="column" paddingX={2}>
+          {windowStart > 0 && <Text color={theme.dim}>  ↑ {windowStart} more</Text>}
+          {fileSuggestions.slice(windowStart, windowStart + MENU_ROWS).map(filePath => (
+            <Text key={filePath} color={filePath === fileChoice ? theme.beam : theme.text} bold={filePath === fileChoice}>
+              {filePath === fileChoice ? '❯ ' : '  '}@{filePath}
+            </Text>
+          ))}
+          {fileSuggestions.length > windowStart + MENU_ROWS && (
+            <Text color={theme.dim}>  ↓ {fileSuggestions.length - windowStart - MENU_ROWS} more</Text>
           )}
         </Box>
       )}

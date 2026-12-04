@@ -1,7 +1,7 @@
 /**
- * Terminal palette for the TUI: Cherenkov blue for the beam and interactive accents, coral for the
- * cell and the agent's voice. Hex colours render as truecolor where the terminal supports it; Ink
- * downsamples them otherwise.
+ * Terminal palette for the TUI: crisp white/ivory typography with Nord-aligned frost cyan and steel
+ * blue accents, harmonised with the platinum-to-steel-blue ZZX mark and `#2e3440` dark slate
+ * terminals. Hex colours render as truecolor where supported; Ink downsamples them otherwise.
  * @module my-personal-agent-tui/theme
  */
 import { readFileSync } from 'node:fs'
@@ -10,26 +10,32 @@ import { join } from 'node:path'
 
 /** Named colours used by every component; one home for the visual identity. */
 export const theme = {
-  /** The beam: prompts, the spinner, links, and the active border. */
-  beam: '#46c8ff',
-  /** The cell: assistant bullets, list markers, and headings. */
-  cell: '#ff7a6b',
-  /** Primary text. */
-  text: '#dfe5ee',
-  /** Secondary text: hints, metadata, tool output. */
-  dim: '#7f8899',
-  /** Borders and separators. */
-  border: '#4a5265',
-  /** Completed tool calls and success notices. */
-  ok: '#8fd6a5',
-  /** Failed tool calls and errors. */
-  error: '#ff5d73',
-  /** Approvals and warnings. */
-  warn: '#ffc46b',
-  /** Inline code and code blocks. */
-  code: '#ffd19a',
-  /** User prompt marker. */
-  user: '#7fb4ff',
+  /** Primary accent: active prompt border, spinner, selected items, and frost highlights. */
+  beam: '#88c0d0',
+  /** Secondary structural accent: assistant bullet, links, subheadings, and plan badges. */
+  cell: '#81a1c1',
+  /** Bright foreground for headings, bold emphasis, table headers, and user prompts. */
+  strong: '#eceff4',
+  /** Primary prose text (Nord native snow foreground, gentle on thin CJK strokes). */
+  text: '#d8dee9',
+  /** Subtle surface tint for user message bars (Nord lighter_background). */
+  userBg: '#3b4252',
+  /** Secondary text: hints, metadata, list markers, thinking, and tool output. */
+  dim: '#7b88a1',
+  /** Borders, table rules, blockquotes, and separators. */
+  border: '#4c566a',
+  /** Completed tool calls, additions, and success notices. */
+  ok: '#a3be8c',
+  /** Failed tool calls, deletions, and errors. */
+  error: '#bf616a',
+  /** Approvals, warnings, and mid-turn steering accents. */
+  warn: '#ebcb8b',
+  /** Inline code highlight (crisp frost cyan). */
+  code: '#88c0d0',
+  /** Multi-line code block foreground (calm bright silver). */
+  codeBlock: '#d8dee9',
+  /** User prompt marker and calm mode badges. */
+  user: '#88c0d0',
 } as const
 
 /**
