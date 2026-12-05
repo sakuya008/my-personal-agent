@@ -90,7 +90,7 @@ function Table({ header, align, rows }: { header: string[]; align: ('left' | 'ri
     <Text color={theme.border}>{left}{widths.map(width => '─'.repeat(width + 2)).join(middle)}{right}</Text>
   )
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" flexShrink={0}>
       {rule('┌', '┬', '┐')}
       {line(header, true)}
       {rule('├', '┼', '┤')}
@@ -191,32 +191,32 @@ export function Inline({ text, color }: { text: string; color?: string }): React
  */
 export function Markdown({ text }: { text: string }): ReactNode {
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" flexShrink={0}>
       {parseBlocks(text).map((block, index) => {
         switch (block.kind) {
           case 'code':
             return (
-              <Box key={index} flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginY={0}>
+              <Box key={index} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={theme.border} paddingX={1} marginY={0}>
                 {block.lang !== '' && <Text color={theme.dim}>{block.lang}</Text>}
                 {block.lines.map((line, row) => <Text key={row} color={theme.codeBlock}>{line === '' ? ' ' : line}</Text>)}
               </Box>
             )
           case 'heading':
             return (
-              <Box key={index} marginTop={index > 0 ? 1 : 0}>
+              <Box key={index} marginTop={index > 0 ? 1 : 0} flexShrink={0}>
                 <Text bold color={block.level <= 2 ? theme.strong : theme.cell}>{block.text}</Text>
               </Box>
             )
           case 'item':
             return (
-              <Box key={index} marginLeft={block.depth * 2}>
+              <Box key={index} marginLeft={block.depth * 2} flexShrink={0}>
                 <Text color={theme.dim}>{block.marker} </Text>
                 <Box flexGrow={1}><Inline text={block.text} /></Box>
               </Box>
             )
           case 'quote':
             return (
-              <Box key={index}>
+              <Box key={index} flexShrink={0}>
                 <Text color={theme.border}>▎ </Text>
                 <Inline text={block.text} color={theme.dim} />
               </Box>

@@ -254,7 +254,7 @@ export function PromptInput({
       ? (busyDelivery === 'steer' ? theme.cell : theme.border)
       : theme.beam
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" flexShrink={0}>
       <Box borderStyle="round" borderColor={borderColor} paddingX={1} flexDirection="column">
         {busy && value !== '' && (
           <Text color={busyDelivery === 'steer' ? theme.warn : theme.beam}>
@@ -280,7 +280,7 @@ export function PromptInput({
           ? (
             <Text>
               <Text color={theme.beam} bold>› </Text>
-              <Text inverse> </Text>
+              {active && <Text inverse> </Text>}
               <Text color={theme.dim}>{placeholder}</Text>
             </Text>
           )

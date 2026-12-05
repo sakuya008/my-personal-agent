@@ -421,14 +421,17 @@ export function StreamView({ text, reasoning, verbose = false, maxRows = 12, max
   const hardRows = Math.max(3, maxRows)
   if (text.trim() !== '') {
     const { text: visible, omittedLines } = tailVisualLines(text, Math.max(2, hardRows - 2), maxCols - 6)
+    const bodyMaxRows = Math.max(1, hardRows - (omittedLines > 0 ? 1 : 0))
     return (
-      <Box marginTop={1} flexDirection="column" width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
+      <Box marginTop={1} flexDirection="column" flexShrink={0} width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
         {omittedLines > 0 && (
-          <Text color={theme.dim} wrap="truncate-end">
-            {'  ↑ '}{omittedLines} earlier {omittedLines === 1 ? 'line' : 'lines'} streaming (full reply prints on completion)
-          </Text>
+          <Box flexShrink={0}>
+            <Text color={theme.dim} wrap="truncate-end">
+              {'  ↑ '}{omittedLines} earlier {omittedLines === 1 ? 'line' : 'lines'} streaming (full reply prints on completion)
+            </Text>
+          </Box>
         )}
-        <Box width={Math.max(20, maxCols)}>
+        <Box width={Math.max(20, maxCols)} maxHeight={bodyMaxRows} overflowY="hidden" flexShrink={0}>
           <Box flexShrink={0}><Text color={theme.cell}>● </Text></Box>
           <Box flexGrow={1} flexShrink={1} width={Math.max(16, maxCols - 4)} flexDirection="column"><Markdown text={visible} /></Box>
         </Box>
@@ -439,9 +442,11 @@ export function StreamView({ text, reasoning, verbose = false, maxRows = 12, max
   const reasoningBudget = Math.min(verbose ? 14 : 3, Math.max(2, hardRows - 1))
   const { text: tail } = tailVisualLines(reasoning.trim(), reasoningBudget, maxCols - 6)
   return (
-    <Box marginTop={1} flexDirection="column" width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
-      <Text color={theme.dim} italic>✻ thinking{verbose ? ' (expanded)' : ''}</Text>
-      <Box marginLeft={2}><Text color={theme.dim} italic>{tail}</Text></Box>
+    <Box marginTop={1} flexDirection="column" flexShrink={0} width={Math.max(20, maxCols)} maxHeight={hardRows} overflowX="hidden" overflowY="hidden">
+      <Box flexShrink={0}><Text color={theme.dim} italic>✻ thinking{verbose ? ' (expanded)' : ''}</Text></Box>
+      <Box marginLeft={2} maxHeight={Math.max(1, hardRows - 1)} overflowY="hidden" flexShrink={0}>
+        <Box flexShrink={0}><Text color={theme.dim} italic>{tail}</Text></Box>
+      </Box>
     </Box>
   )
 }
@@ -468,16 +473,20 @@ export function DetailPanel({ items, maxRows = 12, maxCols = 80 }: {
     : `● ${toolTitle(item.name)}(${item.summary})\n${item.fullOutput || item.output}`).join('\n\n')
   const { text: bounded, omittedLines } = tailVisualLines(combined, Math.max(2, hardRows - 4), maxCols - 6)
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={hardRows} overflowY="hidden">
-      <Text wrap="truncate-end">
-        <Text color={theme.beam} bold>◆ Expanded details</Text>
-        <Text color={theme.dim}>
-          {'  (latest turn · ctrl+o to collapse'}
-          {omittedLines > 0 ? ` · ↑ ${omittedLines} earlier lines` : ''}
-          {')'}
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={hardRows} overflowY="hidden">
+      <Box flexShrink={0}>
+        <Text wrap="truncate-end">
+          <Text color={theme.beam} bold>◆ Expanded details</Text>
+          <Text color={theme.dim}>
+            {'  (latest turn · ctrl+o to collapse'}
+            {omittedLines > 0 ? ` · ↑ ${omittedLines} earlier lines` : ''}
+            {')'}
+          </Text>
         </Text>
-      </Text>
-      <Text color={theme.dim}>{bounded}</Text>
+      </Box>
+      <Box flexDirection="column" maxHeight={Math.max(1, hardRows - 3)} overflowY="hidden" flexShrink={0}>
+        <Box flexShrink={0}><Text color={theme.dim}>{bounded}</Text></Box>
+      </Box>
     </Box>
   )
 }
@@ -567,7 +576,7 @@ export function Footer({ mode, hint, model, contextUsage, planActive, goal, acti
   const ratio = contextUsage === null ? 0 : Math.min(1, contextUsage.used / contextUsage.limit)
   const pct = Math.round(ratio * 100)
   return (
-    <Box justifyContent="space-between" paddingX={1}>
+    <Box justifyContent="space-between" paddingX={1} flexShrink={0}>
       <Text>
         {mode !== null && (
           <>
@@ -610,7 +619,7 @@ export function ModelPicker({ choices, selected, effortIndex, currentProvider, c
 }): ReactNode {
   const active = choices[selected]
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={theme.beam} paddingX={1}>
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={theme.beam} paddingX={1}>
       <Text bold color={theme.beam}>Select model & reasoning effort</Text>
       <Text> </Text>
       {choices.map((item, index) => {
@@ -641,7 +650,7 @@ export function ModelPicker({ choices, selected, effortIndex, currentProvider, c
 export function ApprovalPrompt({ approval, selected }: { approval: PendingApproval; selected: number }): ReactNode {
   const options = ['Yes, allow once', 'No, and tell the agent what to do instead']
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={theme.cell} paddingX={1}>
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={theme.cell} paddingX={1}>
       <Text>
         <Text color={theme.cell} bold>{'\u26a0\ufe0e'} Allow </Text>
         <Text bold color={theme.text}>{toolTitle(approval.toolName)}</Text>
@@ -1133,50 +1142,68 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
   const options = item.options ?? []
   const review = item.intent?.kind === 'plan-review'
   const rows = [...options.map(option => option.label), CUSTOM_REPLY]
-  const detailView = item.detail !== undefined && item.detail.trim() !== ''
-    ? headVisualLines(item.detail, maxDetailRows, maxCols - 6)
-    : null
+  const detailBoxRows = Math.max(4, maxDetailRows)
+  // Top + bottom border consume 2 rows; reserve 1 more row for the omission notice whenever truncated.
+  const detailInnerRows = Math.max(1, detailBoxRows - 2)
+  const rawDetail = item.detail !== undefined && item.detail.trim() !== '' ? item.detail : null
+  const firstFit = rawDetail !== null ? headVisualLines(rawDetail, detailInnerRows, maxCols - 6) : null
+  const detailView = firstFit === null
+    ? null
+    : firstFit.omittedLines > 0 && detailInnerRows > 1
+      ? headVisualLines(rawDetail!, detailInnerRows - 1, maxCols - 6)
+      : firstFit
+  const detailMarkdownRows = detailView === null
+    ? 0
+    : Math.max(1, detailInnerRows - (detailView.omittedLines > 0 ? 1 : 0))
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={review ? theme.cell : theme.beam} paddingX={1}>
-      <Text>
-        <Text bold color={review ? theme.cell : theme.beam}>{review ? '◆ ' : '? '}{item.header ?? 'Question'}</Text>
-        {total > 1 && <Text color={theme.dim}>  ({position + 1}/{total})</Text>}
-      </Text>
-      <Inline text={item.question} />
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={review ? theme.cell : theme.beam} paddingX={1}>
+      <Box flexDirection="column" flexShrink={0}>
+        <Text>
+          <Text bold color={review ? theme.cell : theme.beam}>{review ? '◆ ' : '? '}{item.header ?? 'Question'}</Text>
+          {total > 1 && <Text color={theme.dim}>  ({position + 1}/{total})</Text>}
+        </Text>
+        <Inline text={item.question} />
+      </Box>
       {detailView !== null && (
-        <Box marginTop={1} flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={Math.max(4, maxDetailRows)} overflowY="hidden">
-          <Markdown text={detailView.text} />
+        <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="single" borderColor={theme.border} paddingX={1} maxHeight={detailBoxRows} overflowY="hidden">
+          <Box flexDirection="column" maxHeight={detailMarkdownRows} overflowX="hidden" overflowY="hidden" flexShrink={0}>
+            <Markdown text={detailView.text} />
+          </Box>
           {detailView.omittedLines > 0 && (
-            <Text color={theme.dim}>… ({detailView.omittedLines} more lines omitted to fit terminal)</Text>
+            <Box flexShrink={0}>
+              <Text color={theme.dim} wrap="truncate-end">… ({detailView.omittedLines} more lines omitted to fit terminal)</Text>
+            </Box>
           )}
         </Box>
       )}
-      <Text> </Text>
-      {rows.map((label, index) => {
-        const isCustom = index === rows.length - 1
-        const marker = item.multiSelect === true && !isCustom ? (checked.has(index) ? '◉ ' : '○ ') : ''
-        const description = isCustom ? undefined : options[index]?.description
-        return (
-          <Box key={label} flexDirection="column">
-            <Text color={index === selected ? theme.beam : theme.text}>
-              {index === selected ? '❯ ' : '  '}{marker}{isCustom ? label : `${index + 1}. ${label}`}
-            </Text>
-            {description !== undefined && <Text color={theme.dim}>      {description}</Text>}
+      <Box flexDirection="column" flexShrink={0}>
+        <Text> </Text>
+        {rows.map((label, index) => {
+          const isCustom = index === rows.length - 1
+          const marker = item.multiSelect === true && !isCustom ? (checked.has(index) ? '◉ ' : '○ ') : ''
+          const description = isCustom ? undefined : options[index]?.description
+          return (
+            <Box key={label} flexDirection="column" flexShrink={0}>
+              <Text color={index === selected ? theme.beam : theme.text}>
+                {index === selected ? '❯ ' : '  '}{marker}{isCustom ? label : `${index + 1}. ${label}`}
+              </Text>
+              {description !== undefined && <Text color={theme.dim}>      {description}</Text>}
+            </Box>
+          )
+        })}
+        {custom !== null && (
+          <Box marginTop={1} flexShrink={0}>
+            <Text color={theme.beam} bold>› </Text>
+            <Text color={theme.text}>{custom}</Text>
+            <Text inverse> </Text>
           </Box>
-        )
-      })}
-      {custom !== null && (
-        <Box marginTop={1}>
-          <Text color={theme.beam} bold>› </Text>
-          <Text color={theme.text}>{custom}</Text>
-          <Text inverse> </Text>
-        </Box>
-      )}
-      <Text color={theme.dim}>
-        {custom !== null
-          ? 'enter send · esc back'
-          : `↑/↓ select · ${item.multiSelect === true ? 'space toggle · ' : ''}enter confirm · esc reply in your own words`}
-      </Text>
+        )}
+        <Text color={theme.dim}>
+          {custom !== null
+            ? 'enter send · esc back'
+            : `↑/↓ select · ${item.multiSelect === true ? 'space toggle · ' : ''}enter confirm · esc reply in your own words`}
+        </Text>
+      </Box>
     </Box>
   )
 }

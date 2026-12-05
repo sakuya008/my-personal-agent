@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions'
 import type { TuiEngine } from '../engine.ts'
 import { PromptInput } from './input.tsx'
+import { displayWidth } from './markdown.tsx'
 import {
   ApprovalPrompt,
   DetailPanel,
@@ -164,6 +165,17 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   // off-by-ones or wide tables can NEVER trigger terminal hardware line-wrapping (which desyncs
   // Ink's cursor-up row count and stamps duplicate lines into scrollback on every frame).
   const dynamicMaxWidth = Math.max(20, termCols - 2)
+  const activeQuestion = state.question?.items[questionIndex]
+  const activeQuestionChromeRows = activeQuestion === undefined
+    ? 0
+    : 7
+      + Math.max(1, Math.ceil(displayWidth(activeQuestion.question) / Math.max(20, dynamicMaxWidth - 6)))
+      + (activeQuestion.options?.length ?? 0) + 1
+      + (activeQuestion.options ?? []).reduce((sum, opt) =>
+        sum + (opt.description === undefined ? 0 : Math.max(1, Math.ceil((displayWidth(opt.description) + 6) / Math.max(20, dynamicMaxWidth - 6)))), 0)
+      + (custom !== null ? 2 : 0)
+  const bottomDockRows = 5 + workRows + state.inbox.length + (state.pendingAttachments.length > 0 ? 1 : 0)
+  const questionMaxDetailRows = Math.max(4, dynamicMaxHeight - state.live.length * 2 - activeQuestionChromeRows - bottomDockRows)
 
   useInput((input, key) => {
     if (key.ctrl && input === 'd') {
@@ -344,7 +356,11 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           : <ItemView key={item.id} item={item} verbose={state.verbose} />}
       </Static>
       <Box flexDirection="column" width={dynamicMaxWidth} maxHeight={dynamicMaxHeight} overflowX="hidden" overflowY="hidden">
-      {state.live.map(item => <ItemView key={item.id} item={item} verbose={state.verbose} />)}
+      {state.live.map(item => (
+        <Box key={item.id} flexDirection="column" flexShrink={0}>
+          <ItemView item={item} verbose={state.verbose} />
+        </Box>
+      ))}
       {state.stream !== null && (
         <StreamView
           text={state.stream.text}
@@ -392,19 +408,19 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           currentModel={state.model}
         />
       )}
-      {state.question !== null && state.question.items[questionIndex] !== undefined && (
+      {state.question !== null && activeQuestion !== undefined && (
         <QuestionPrompt
-          item={state.question.items[questionIndex]!}
+          item={activeQuestion}
           position={questionIndex}
           total={state.question.items.length}
           selected={choice}
           checked={checked}
           custom={custom}
-          maxDetailRows={Math.max(4, termRows - 16)}
+          maxDetailRows={questionMaxDetailRows}
           maxCols={dynamicMaxWidth}
         />
       )}
-      <Box marginTop={1} flexDirection="column">
+      <Box marginTop={1} flexDirection="column" flexShrink={0}>
         <WorkPanel goal={state.goal} todos={state.todos} jobs={state.jobs} />
         <InboxDock items={state.inbox} />
         <PromptInput
