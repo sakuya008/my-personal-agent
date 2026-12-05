@@ -29,6 +29,9 @@ import {
   WorkPanel,
 } from './views.tsx'
 
+/** Wait for window-manager resize animations to settle before clearing and replaying the screen. */
+const RESIZE_REPAINT_DELAY_MS = 120
+
 interface AppProps {
   readonly engine: TuiEngine
   readonly version: string
@@ -36,18 +39,42 @@ interface AppProps {
   readonly background: string
   readonly history: string[]
   readonly onHistory: (text: string) => void
+  readonly onClearScreen?: () => void
   readonly onExit: () => void
 }
 
 /** The whole terminal application. */
-export function App({ engine, version, background, history, onHistory, onExit }: AppProps): ReactNode {
+export function App({ engine, version, background, history, onHistory, onClearScreen, onExit }: AppProps): ReactNode {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
   const { rows: termRows, columns: termCols } = useWindowSize()
+  const [resizeEpoch, setResizeEpoch] = useState(0)
+  const prevSizeRef = useRef({ cols: termCols, rows: termRows })
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const onClearScreenRef = useRef(onClearScreen)
+  onClearScreenRef.current = onClearScreen
   const [choice, setChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
   const [previewScroll, setPreviewScroll] = useState(0)
   const [hint, setHint] = useState<string | null>(null)
   const exitArmed = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  // Reflowing terminals wrap wide bordered lines before SIGWINCH arrives, leaving Ink's cursor-up
+  // erase short of the reflowed rows and stranding duplicate prompt frames in scrollback. Once a
+  // resize or window-mode transition settles, clear the screen and cleanly replay `<Static>` at
+  // the new terminal dimensions while preserving live state and any unsent prompt draft.
+  useEffect(() => {
+    if (termCols === prevSizeRef.current.cols && termRows === prevSizeRef.current.rows) return
+    prevSizeRef.current = { cols: termCols, rows: termRows }
+    if (resizeTimerRef.current !== undefined) clearTimeout(resizeTimerRef.current)
+    resizeTimerRef.current = setTimeout(() => {
+      resizeTimerRef.current = undefined
+      onClearScreenRef.current?.()
+      setResizeEpoch(epoch => epoch + 1)
+    }, RESIZE_REPAINT_DELAY_MS)
+  }, [termCols, termRows])
+  useEffect(() => () => {
+    if (resizeTimerRef.current !== undefined) clearTimeout(resizeTimerRef.current)
+  }, [])
 
   // Question answering: which question, checked options, the free-text reply, and answers so far.
   const [questionIndex, setQuestionIndex] = useState(0)
@@ -339,7 +366,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
 
   return (
     <Box flexDirection="column">
-      <Static key={state.viewEpoch} items={[...state.done]}>
+      <Static key={`${state.viewEpoch}-${resizeEpoch}`} items={[...state.done]}>
         {item => item.kind === 'header'
           ? (
             <Header
@@ -355,7 +382,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           )
           : <ItemView key={item.id} item={item} verbose={state.verbose} />}
       </Static>
-      <Box flexDirection="column" width={dynamicMaxWidth} maxHeight={dynamicMaxHeight} overflowX="hidden" overflowY="hidden">
+      <Box flexDirection="column" marginRight={2} maxHeight={dynamicMaxHeight} overflowX="hidden" overflowY="hidden">
       {state.live.map(item => (
         <Box key={item.id} flexDirection="column" flexShrink={0}>
           <ItemView item={item} verbose={state.verbose} />

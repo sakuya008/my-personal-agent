@@ -150,6 +150,11 @@ export function apply(ctx: Context): void {
   const bg = terminalBackground()
   const engine = new TuiEngine(ctx, process.cwd(), join(home, 'tui-commands.json'), bg)
   let exiting = false
+  let clearScreenImpl: (() => void) | undefined
+  const clearScreen = (): void => {
+    if (exiting) return
+    clearScreenImpl?.()
+  }
   const quit = (): void => {
     if (exiting) return
     exiting = true
@@ -167,15 +172,18 @@ export function apply(ctx: Context): void {
       background: bg,
       history,
       onHistory: remember,
+      onClearScreen: clearScreen,
       onExit: quit,
     }),
     { exitOnCtrlC: false, patchConsole: false, incrementalRendering: true, maxFps: 60 },
   )
-  engine.setScreenClearer(() => {
+  clearScreenImpl = () => {
     instance.clear()
     process.stdout.write('\x1b[2J\x1b[3J\x1b[H')
-  })
+  }
+  engine.setScreenClearer(clearScreen)
   ctx.effect(() => () => {
+    clearScreenImpl = undefined
     engine.setScreenClearer(undefined)
     instance.unmount()
     engine.dispose()
