@@ -8,6 +8,13 @@
   config:
     personaPrefix: >-
       You are a coding agent powered by the {{model}} model.
+    personaSuffix: >-
+      When creating files, reports, scripts, caches, or artifacts for a new standalone task in a
+      general workspace directory (such as ~/Work), create a single descriptive subfolder inside the
+      current workspace (e.g., `./<task-slug>/`) and keep all outputs and temporary files for that
+      task inside it. Do not scatter loose files at the workspace root or create task folders
+      directly in the user's home directory (`~`) unless the user explicitly asks to. When working
+      inside an existing project repository, follow that project's directory structure instead.
 
 # Inherit model routes and default model from `$DSH_HOME/profiles/web/cordis.patch.yml` so changes
 # saved in the Web Settings → Models page automatically apply to `zzx`. Profile-level overrides in
