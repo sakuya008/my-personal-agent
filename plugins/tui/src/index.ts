@@ -31,7 +31,7 @@ export const inject = ['agentDefaultModel', 'agents', 'sessions']
 
 const USAGE = `Usage: zzx [--continue | --resume <session-id>] [--subagents | --no-subagents]
 
-Interactive terminal UI for my personal agent.
+Interactive terminal UI for Captura.
 
   -c, --continue        resume the newest conversation in this directory
   -r, --resume <id>     resume the conversation with this session id

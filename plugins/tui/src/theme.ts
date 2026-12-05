@@ -1,6 +1,6 @@
 /**
  * Terminal palette for the TUI: crisp white/ivory typography with Nord-aligned frost cyan and steel
- * blue accents, harmonised with the platinum-to-steel-blue ZZX mark and `#2e3440` dark slate
+ * blue accents, harmonised with the platinum-to-steel-blue CAPTURA mark and `#2e3440` dark slate
  * terminals. Hex colours render as truecolor where supported; Ink downsamples them otherwise.
  * @module my-personal-agent-tui/theme
  */

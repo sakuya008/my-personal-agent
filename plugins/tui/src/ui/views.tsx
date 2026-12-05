@@ -105,8 +105,8 @@ function MarkGlyph({ cell }: { cell: MarkCell }): ReactNode {
   return <Text {...(cell.fg === undefined ? {} : { color: cell.fg })}>{cell.char}</Text>
 }
 
-/** The brand mark beside the product name, model, and working directory. */
-export function Header({ model, effort, cwd, version, background, subagentsEnabled }: {
+/** The brand mark beside (or above, on narrower terminals) the product name, model, and working directory. */
+export function Header({ model, effort, cwd, version, background, subagentsEnabled, columns }: {
   model: string
   effort?: string | undefined
   cwd: string
@@ -114,18 +114,22 @@ export function Header({ model, effort, cwd, version, background, subagentsEnabl
   /** Terminal background the mark's edges blend toward. */
   background: string
   subagentsEnabled: boolean
+  /** Terminal width in columns; stacks the metadata beneath the wider logo when narrow. */
+  columns: number
 }): ReactNode {
   const mark = useMemo(() => markCells(background), [background])
+  const markWidth = mark[0]?.length ?? 0
+  const sideBySide = columns >= markWidth + 3 + 62
   return (
-    <Box flexDirection="row" marginTop={1} marginBottom={1}>
-      <Box flexDirection="column" marginRight={3}>
+    <Box flexDirection={sideBySide ? 'row' : 'column'} marginTop={1} marginBottom={1}>
+      <Box flexDirection="column" marginRight={sideBySide ? 3 : 0} marginBottom={sideBySide ? 0 : 1}>
         {mark.map((row, index) => (
           <Text key={index}>{row.map((cell, column) => <MarkGlyph key={column} cell={cell} />)}</Text>
         ))}
       </Box>
       <Box flexDirection="column" justifyContent="center">
         <Text>
-          <Text bold color={theme.strong}>my personal agent</Text>
+          <Text bold color={theme.strong}>Captura</Text>
           <Text color={theme.dim}>  v{version}</Text>
         </Text>
         <Text color={theme.dim}>

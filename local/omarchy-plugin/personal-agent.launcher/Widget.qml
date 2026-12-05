@@ -5,7 +5,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
-// my personal agent launcher.
+// Captura launcher.
 //   left click    focus the open agent window, or open the web UI as an app window
 //   right click   open the web UI in a normal browser tab
 //   middle click  restart the agent service

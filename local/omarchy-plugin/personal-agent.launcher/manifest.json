@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "id": "personal-agent.launcher",
-  "name": "my personal agent",
+  "name": "Captura",
   "version": "1.0.0",
   "author": "sakuya007",
   "license": "MIT",
-  "description": "One-click launcher for the my personal agent web UI in the Omarchy bar.",
+  "description": "One-click launcher for the Captura web UI in the Omarchy bar.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "Widget.qml"
   },
   "barWidget": {
-    "displayName": "my personal agent",
-    "description": "Click to open my personal agent; starts its systemd user service first if it is not running.",
+    "displayName": "Captura",
+    "description": "Click to open Captura; starts its systemd user service first if it is not running.",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right",

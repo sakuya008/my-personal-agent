@@ -4,9 +4,9 @@ export const en = {
   'pin': 'Pin {name} to sidebar',
   install: 'Browse other plugins',
   create: 'Create your plugin',
-  'createPrompt.sidebar': 'Create a my personal agent plugin with a left sidebar entry.',
-  'createPrompt.conversation': 'Create a my personal agent conversation view plugin.',
-  'createPrompt.rightbar': 'Create a my personal agent plugin with a right sidebar entry.',
+  'createPrompt.sidebar': 'Create a Captura plugin with a left sidebar entry.',
+  'createPrompt.conversation': 'Create a Captura conversation view plugin.',
+  'createPrompt.rightbar': 'Create a Captura plugin with a right sidebar entry.',
 } as const
 
 /** Chinese counterpart of the entry-customization dictionary. */
@@ -15,9 +15,9 @@ export const zh: Record<keyof typeof en, string> = {
   'pin': '将{name}固定到侧边栏',
   install: '浏览更多插件',
   create: '创建你的插件',
-  'createPrompt.sidebar': '创建一个带左侧栏入口的 my personal agent 插件。',
-  'createPrompt.conversation': '创建一个 my personal agent 会话视图插件。',
-  'createPrompt.rightbar': '创建一个带右侧栏入口的 my personal agent 插件。',
+  'createPrompt.sidebar': '创建一个带左侧栏入口的 Captura 插件。',
+  'createPrompt.conversation': '创建一个 Captura 会话视图插件。',
+  'createPrompt.rightbar': '创建一个带右侧栏入口的 Captura 插件。',
 }
 
 /** Japanese copy, checked against the English keys. */
@@ -26,9 +26,9 @@ export const ja = {
   'pin': '{name}をサイドバーに固定',
   'install': '他のプラグインを探す',
   'create': 'プラグインを作成',
-  'createPrompt.sidebar': '左サイドバーにエントリを持つ my personal agent プラグインを作成します。',
-  'createPrompt.conversation': 'my personal agent 会話ビュープラグインを作成します。',
-  'createPrompt.rightbar': '右サイドバーにエントリを持つ my personal agent プラグインを作成します。',
+  'createPrompt.sidebar': '左サイドバーにエントリを持つ Captura プラグインを作成します。',
+  'createPrompt.conversation': 'Captura 会話ビュープラグインを作成します。',
+  'createPrompt.rightbar': '右サイドバーにエントリを持つ Captura プラグインを作成します。',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -37,9 +37,9 @@ export const es = {
   'pin': 'Fijar {name} en la barra lateral',
   install: 'Explorar otros complementos',
   create: 'Crea tu complemento',
-  'createPrompt.sidebar': 'Cree un complemento my personal agent con una entrada en la barra lateral izquierda.',
-  'createPrompt.conversation': 'Cree un complemento de vista de conversación my personal agent.',
-  'createPrompt.rightbar': 'Cree un complemento my personal agent con una entrada en la barra lateral derecha.',
+  'createPrompt.sidebar': 'Cree un complemento Captura con una entrada en la barra lateral izquierda.',
+  'createPrompt.conversation': 'Cree un complemento de vista de conversación Captura.',
+  'createPrompt.rightbar': 'Cree un complemento Captura con una entrada en la barra lateral derecha.',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -48,9 +48,9 @@ export const fr = {
   'pin': 'Épingler {name} à la barre latérale',
   install: "Parcourir d'autres plugins",
   create: 'Créez votre plugin',
-  'createPrompt.sidebar': 'Créez un plugin my personal agent avec une entrée dans la barre latérale gauche.',
-  'createPrompt.conversation': "Créez un plugin d'affichage de conversation my personal agent.",
-  'createPrompt.rightbar': 'Créez un plugin my personal agent avec une entrée dans la barre latérale droite.',
+  'createPrompt.sidebar': 'Créez un plugin Captura avec une entrée dans la barre latérale gauche.',
+  'createPrompt.conversation': "Créez un plugin d'affichage de conversation Captura.",
+  'createPrompt.rightbar': 'Créez un plugin Captura avec une entrée dans la barre latérale droite.',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -70,9 +70,9 @@ export const ru = {
   'pin': 'Закрепить {name} на боковой панели',
   install: 'Просмотрите другие плагины',
   create: 'Создайте свой плагин',
-  'createPrompt.sidebar': 'Создайте плагин my personal agent с записью на левой боковой панели.',
-  'createPrompt.conversation': 'Создайте плагин просмотра диалога my personal agent.',
-  'createPrompt.rightbar': 'Создайте плагин my personal agent с записью на правой боковой панели.',
+  'createPrompt.sidebar': 'Создайте плагин Captura с записью на левой боковой панели.',
+  'createPrompt.conversation': 'Создайте плагин просмотра диалога Captura.',
+  'createPrompt.rightbar': 'Создайте плагин Captura с записью на правой боковой панели.',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -81,7 +81,7 @@ export const pt = {
   'pin': 'Fixar {name} na barra lateral',
   install: 'Procure outros plug-ins',
   create: 'Crie seu plug-in',
-  'createPrompt.sidebar': 'Crie um plug-in my personal agent com uma entrada na barra lateral esquerda.',
-  'createPrompt.conversation': 'Crie um plug-in de visualização de conversa my personal agent.',
-  'createPrompt.rightbar': 'Crie um plug-in my personal agent com uma entrada na barra lateral direita.',
+  'createPrompt.sidebar': 'Crie um plug-in Captura com uma entrada na barra lateral esquerda.',
+  'createPrompt.conversation': 'Crie um plug-in de visualização de conversa Captura.',
+  'createPrompt.rightbar': 'Crie um plug-in Captura com uma entrada na barra lateral direita.',
 } satisfies Record<keyof typeof en, string>

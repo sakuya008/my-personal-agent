@@ -1,5 +1,5 @@
 {
-  "tooltip.checking": "my personal agent",
-  "tooltip.running": "my personal agent · running\nLeft click: open · Right click: browser tab · Middle click: restart service",
-  "tooltip.stopped": "my personal agent · service not running\nClick to start and open"
+  "tooltip.checking": "Captura",
+  "tooltip.running": "Captura · running\nLeft click: open · Right click: browser tab · Middle click: restart service",
+  "tooltip.stopped": "Captura · service not running\nClick to start and open"
 }

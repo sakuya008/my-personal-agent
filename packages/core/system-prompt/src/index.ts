@@ -516,7 +516,7 @@ export class SystemPrompt extends Service {
       this.section({
         name: 'harness:identity',
         order: this.getSectionOrder('HARNESS_IDENTITY'),
-        text: 'You are an AI agent named "my personal agent".',
+        text: 'You are an AI agent named "Captura".',
       })
     }
     this.section({

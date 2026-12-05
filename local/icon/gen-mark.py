@@ -1,4 +1,4 @@
-"""Generate the my personal agent mark: a neutron beam piercing a cancer cell.
+"""Generate the Captura mark: a neutron beam piercing a cancer cell.
 
 A filled circle (the cell) is split along the 45-degree diagonal by the channel the beam punches
 through it, with a concentric hollow nucleus (even-odd fill); parallel rays approach from the upper

@@ -58,7 +58,7 @@ function launchSuffix(): string | undefined {
  * can suppress attribution entirely.
  */
 export const APP_IDENTITY: AppIdentity = {
-  product: 'my-personal-agent',
+  product: 'captura',
   version,
   url: '',
   get suffix() { return launchSuffix() },

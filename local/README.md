@@ -4,19 +4,19 @@
 
 ## fork 内的改动
 
-产品名为 `my personal agent`。改名时在仓库中全局替换该字符串即可（`grep -rl "my personal agent" packages apps/web | xargs sed -i 's/my personal agent/新名字/g'`），然后重新构建。
+产品名为 `Captura`。改名时在仓库中全局替换该字符串即可（`grep -rl "Captura" packages apps/web | xargs sed -i 's/Captura/新名字/g'`），然后重新构建。
 
 | 范围 | 改动 |
 |---|---|
 | DeepSeek 模型接入 | `dsh-base` 删除 `llm-deepseek`、`llm-deepseek-account`、`deepseek-account`、`deepseek-auth`、`deepseek-llm-api-extensions`、`session-log-deepseek`、`plugin-package-inventory-deepseek`、`web-search-deepseek`、`web-deepseek-api`；`dsh-headless` 删除对应的禁用行 |
 | 默认模型 | `agent-default-model` 与 `dsh-acp-app` 指向 `llm-pi-ai` 自带的无密钥路由 `local`（`http://127.0.0.1:8080/v1`）；profile 自己的 `providers` 字典会整体替换它 |
-| 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`、`cli-account`、`upstream-skills`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`、`mcp-account`、`ui-connector-account`，`ui-plugin-manager` 设 `registryProbeEnabled: false`，`cordis` 预设将 `tool-plugin-market` 设为 `disabled: true`；`dsh-plugin-manager` 默认 `detailNpmFileSources: []`（不再从 jsDelivr/unpkg/npmmirror 拉取未安装插件详情）；`dsh-sdk-minimal` 删除 DeepSeek 接入与上传行，改用本地无密钥 `llm-pi-ai`；模型请求 `User-Agent` 改为 `my-personal-agent/<version>`（去掉上游仓库 URL 与 profile 后缀） |
+| 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`、`cli-account`、`upstream-skills`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`、`mcp-account`、`ui-connector-account`，`ui-plugin-manager` 设 `registryProbeEnabled: false`，`cordis` 预设将 `tool-plugin-market` 设为 `disabled: true`；`dsh-plugin-manager` 默认 `detailNpmFileSources: []`（不再从 jsDelivr/unpkg/npmmirror 拉取未安装插件详情）；`dsh-sdk-minimal` 删除 DeepSeek 接入与上传行，改用本地无密钥 `llm-pi-ai`；模型请求 `User-Agent` 改为 `captura/<version>`（去掉上游仓库 URL 与 profile 后缀） |
 | 反馈 | `dsh-base` 删除 `command-feedback`（`/feedback`），`dsh-web-app` 删除 `message-feedback` 与 `ui-message-feedback`（消息点赞/点踩）：上游的反馈会触发 OTel 整段会话上传，在本 fork 中没有接收方 |
 | 可选插件 | 插件页不再提供语音输入、语音朗读（DeepSeek 云端或 huggingface 模型下载）、自定义插件索引（GitHub）、变更请求与工作树（GitHub/GitLab 接口）、连接器（飞书等），以及自动授权审查：已从 `official-bundles` 的 `OPTIONAL_BUNDLES`、`EXTENSION_BUNDLES`、`EXPERIMENTAL_BUNDLES` 与启动器 `apps/cli` 的依赖中删除，包源码仍在 `packages/experimental/` |
 | 网页工具 | `dsh-base` 删除 `web`、`web-fetch-http`、`tool-web`；`standard`、`ptc`、`cordis` 预设删除 `tool-web`；模型没有 `web_search` / `web_fetch` |
 | Web 界面 | `dsh-web-app` 删除 `ui-settings-account`、`ui-account-notifications`、`ui-settings-session-log`、`ui-settings-web-search`、`ui-brand-official` |
 | 品牌 | 侧栏、首屏、标签页图标与 PWA 图标改用 `BrandMark`（`ui-primitives`）：一束中子沿对角线击穿实心圆形癌细胞（同心圆细胞核），由 [`icon/gen-mark.py`](icon/gen-mark.py) 生成；去掉首屏鲸鱼动画、DeepSeek 标语与"预览版"徽章；界面文案中的 DSH / DeepSeek Harness 改为产品名；PWA 清单与 `index.html` 改名 |
-| 模型可见身份 | 系统提示词身份行改为 `You are an AI agent named "my personal agent".`；创造模式开发上下文与 `cordis` 预设同步改名 |
+| 模型可见身份 | 系统提示词身份行改为 `You are an AI agent named "Captura".`；创造模式开发上下文与 `cordis` 预设同步改名 |
 
 预设中只要有一个插件无法启动，整个预设就无效，新建会话会以 `agentPreset/invalid` 失败。自定义预设（例如复制自 `standard` 的模式）在 fork 合并上游后需要对照新的 `presets/standard.patch.yml` 同步。
 

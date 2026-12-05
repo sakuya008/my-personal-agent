@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# my personal agent: run this checkout's CLI from source against its own data directory.
+# Captura: run this checkout's CLI from source against its own data directory.
 # Linked as ~/.local/bin/zzx (default terminal command) and used by my-personal-agent.service.
 set -euo pipefail
 

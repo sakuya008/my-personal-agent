@@ -1,6 +1,6 @@
 {
-  "name": "my personal agent",
-  "short_name": "Agent",
+  "name": "Captura",
+  "short_name": "Captura",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

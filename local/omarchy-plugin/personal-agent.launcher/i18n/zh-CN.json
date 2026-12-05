@@ -1,5 +1,5 @@
 {
-  "tooltip.checking": "my personal agent",
-  "tooltip.running": "my personal agent · 运行中\n左键 打开 · 右键 浏览器标签页 · 中键 重启服务",
-  "tooltip.stopped": "my personal agent · 服务未运行\n点击启动并打开"
+  "tooltip.checking": "Captura",
+  "tooltip.running": "Captura · 运行中\n左键 打开 · 右键 浏览器标签页 · 中键 重启服务",
+  "tooltip.stopped": "Captura · 服务未运行\n点击启动并打开"
 }

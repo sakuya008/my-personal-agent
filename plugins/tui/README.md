@@ -1,6 +1,6 @@
 # my-personal-agent-tui
 
-my personal agent 的终端界面，以 dsh 插件组合包的形式安装到 `tui` profile，不修改 dsh 核心。界面用 [Ink](https://github.com/vadimdemedes/ink)（React 的终端渲染器）绘制，进程内直接驱动 dsh 的 Agent、审批、权限预设、斜杠命令与会话服务。
+Captura 的终端界面，以 dsh 插件组合包的形式安装到 `tui` profile，不修改 dsh 核心。界面用 [Ink](https://github.com/vadimdemedes/ink)（React 的终端渲染器）绘制，进程内直接驱动 dsh 的 Agent、审批、权限预设、斜杠命令与会话服务。
 
 ## 安装与启动
 
@@ -18,7 +18,7 @@ zzx --resume <session> # 恢复指定会话（也可用 zzx -r <session>）
 
 | 区域 | 内容 |
 |---|---|
-| 头部 | ANSI Shadow 字符画 “ZZX”（铂金象牙银到冷静钢蓝渐变）、名称、模型与推理强度、工作目录 |
+| 头部 | ANSI Shadow 字符画 “CAPTURA”（铂金象牙银到冷静钢蓝渐变）、名称、模型与推理强度、工作目录 |
 | 对话 | 用户消息（含图片/文件附件标签）、Markdown 渲染的回复（含对齐的表格）、折叠/可展开的思考摘要、工具调用（名称、关键参数、输出前三行或完整输出）、回合结束的文件改动摘要（`workspace-changes`）、通知 |
 | 运行中 | 旋转标志、计时、输出 token 数；流式到达的正文与思考实时显示；上方实时显示 Goal 进度、Todo 任务清单、后台任务与待发 `⚡ Steer` / `⏳ Queue` 队列 |
 | 输入框 | 多行编辑（`\` + 回车或 Alt+回车换行）、↑/↓ 历史、`/` 命令补全、`@` 工作区文件模糊补全、Ctrl+A/E/U/K/W；运行中支持 `Tab` 切换「立即插话纠偏（Steer）」与「排队（Queue）」；支持剪贴板截图粘贴（Ctrl+V / Alt+V）、文件拖拽/路径粘贴自动附带，以及 `/file <路径>` |
@@ -55,7 +55,7 @@ zzx --resume <session> # 恢复指定会话（也可用 zzx -r <session>）
 | `src/ui/views.tsx` | 头部、对话条目、运行状态、底栏、审批框、恢复列表 |
 | `src/ui/input.tsx` | 输入框 |
 | `src/ui/markdown.tsx` | 终端 Markdown 渲染 |
-| `src/mark.ts` | 头部字符画 “ZZX”（ANSI Shadow 字体，渐变着色） |
+| `src/mark.ts` | 头部字符画 “CAPTURA”（ANSI Shadow 字体，渐变着色） |
 | `src/theme.ts` | 配色 |
 
 `.tsx` 文件带 `@jsxRuntime automatic` / `@jsxImportSource react` 注释：dsh 从源码启动时 tsx 读取仓库根 tsconfig，那里没有 JSX 设置。

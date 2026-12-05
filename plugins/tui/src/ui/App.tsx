@@ -216,6 +216,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
               version={version}
               background={background}
               subagentsEnabled={state.subagentsEnabled}
+              columns={termCols}
             />
           )
           : <ItemView key={item.id} item={item} verbose={state.verbose} />}

@@ -1,7 +1,7 @@
 /**
- * The header logo: "ZZX" in ANSI Shadow block letters. Solid blocks take a refined left-to-right
- * gradient from platinum silver to steel blue; the box-drawing shadow takes the same hue blended
- * toward the terminal background.
+ * The header logo: "CAPTURA" in ANSI Shadow block letters. Solid blocks take a refined
+ * left-to-right gradient from platinum silver to steel blue; the box-drawing shadow takes the same
+ * hue blended toward the terminal background.
  * @module my-personal-agent-tui/mark
  */
 
@@ -14,10 +14,14 @@ export interface MarkCell {
 type Rgb = readonly [number, number, number]
 
 const LETTERS: Readonly<Record<string, readonly string[]>> = {
-  Z: ['███████╗', '╚══███╔╝', '  ███╔╝ ', ' ███╔╝  ', '███████╗', '╚══════╝'],
-  X: ['██╗  ██╗', '╚██╗██╔╝', ' ╚███╔╝ ', ' ██╔██╗ ', '██╔╝ ██╗', '╚═╝  ╚═╝'],
+  C: [' ██████╗', '██╔════╝', '██║     ', '██║     ', '╚██████╗', ' ╚═════╝'],
+  A: [' █████╗ ', '██╔══██╗', '███████║', '██╔══██║', '██║  ██║', '╚═╝  ╚═╝'],
+  P: ['██████╗ ', '██╔══██╗', '██████╔╝', '██╔═══╝ ', '██║     ', '╚═╝     '],
+  T: ['████████╗', '╚══██╔══╝', '   ██║   ', '   ██║   ', '   ██║   ', '   ╚═╝   '],
+  U: ['██╗   ██╗', '██║   ██║', '██║   ██║', '██║   ██║', '╚██████╔╝', ' ╚═════╝ '],
+  R: ['██████╗ ', '██╔══██╗', '██████╔╝', '██╔══██╗', '██║  ██║', '╚═╝  ╚═╝'],
 }
-const WORD = 'ZZX'
+const WORD = 'CAPTURA'
 const FROM = '#e5e9f0'
 const TO = '#7b9bc4'
 /** How far shadow strokes move toward the background. */
@@ -50,7 +54,7 @@ export function markCells(background: string): MarkCell[][] {
   const bg = parseHex(background) ?? [30, 32, 48]
   const from = parseHex(FROM)!
   const to = parseHex(TO)!
-  const lines = LETTERS.Z!.map((_, row) => [...WORD].map(letter => LETTERS[letter]![row]).join(''))
+  const lines = LETTERS[WORD[0]!]!.map((_, row) => [...WORD].map(letter => LETTERS[letter]![row]).join(''))
   const width = Math.max(...lines.map(line => [...line].length))
   return lines.map(line => [...line].map((char, column): MarkCell => {
     if (char === ' ') return { char }

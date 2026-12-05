@@ -1,5 +1,5 @@
 #!/bin/bash
-# Open the my personal agent web UI from the Omarchy bar.
+# Open the Captura web UI from the Omarchy bar.
 #   launch.sh open    [url] [service]  focus an open agent window, else open it as a web app
 #   launch.sh tab     [url] [service]  open it in a normal browser tab
 #   launch.sh restart [url] [service]  restart the agent service
@@ -10,7 +10,7 @@ set -u
 ACTION="${1:-open}"
 URL="${2:-http://127.0.0.1:3080/}"
 SERVICE="${3:-my-personal-agent.service}"
-TITLE="my personal agent"
+TITLE="Captura"
 
 notify() {
   if command -v omarchy-notification-send >/dev/null 2>&1; then
