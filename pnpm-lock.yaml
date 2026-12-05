@@ -381,9 +381,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-agent-preset':
         specifier: workspace:*
         version: link:../../packages/client/ui-agent-preset
-      '@deepseek-ai/dsh-client-ui-connectors':
-        specifier: workspace:*
-        version: link:../../packages/experimental/client-ui-connectors
       '@deepseek-ai/dsh-client-ui-cordis':
         specifier: workspace:*
         version: link:../../packages/extensions/ui-cordis
@@ -414,27 +411,18 @@ importers:
       '@deepseek-ai/dsh-deepseek-chat-import':
         specifier: workspace:*
         version: link:../../packages/experimental/deepseek-chat-import
-      '@deepseek-ai/dsh-experimental-auto-review':
-        specifier: workspace:*
-        version: link:../../packages/experimental/auto-review
       '@deepseek-ai/dsh-experimental-badge-skill-bundle':
         specifier: workspace:*
         version: link:../../packages/experimental/badge-skill-bundle
       '@deepseek-ai/dsh-experimental-cot-translation-bundle':
         specifier: workspace:*
         version: link:../../packages/experimental/cot-translation-bundle
-      '@deepseek-ai/dsh-experimental-forge-bundle':
-        specifier: workspace:*
-        version: link:../../packages/experimental/forge-bundle
       '@deepseek-ai/dsh-experimental-inspector-profile':
         specifier: workspace:*
         version: link:../../packages/experimental/inspector-profile
       '@deepseek-ai/dsh-experimental-liveshare':
         specifier: workspace:*
         version: link:../../packages/experimental/liveshare
-      '@deepseek-ai/dsh-experimental-plugin-market-bundle':
-        specifier: workspace:*
-        version: link:../../packages/experimental/plugin-market-bundle
       '@deepseek-ai/dsh-experimental-ralph-bundle':
         specifier: workspace:*
         version: link:../../packages/experimental/ralph-bundle
@@ -450,9 +438,6 @@ importers:
       '@deepseek-ai/dsh-experimental-tool-worktree':
         specifier: workspace:*
         version: link:../../packages/experimental/tool-worktree
-      '@deepseek-ai/dsh-experimental-voice-input-bundle':
-        specifier: workspace:*
-        version: link:../../packages/experimental/voice-input-bundle
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:*
         version: link:../../packages/fs/fs-local
@@ -507,9 +492,6 @@ importers:
       '@deepseek-ai/dsh-pwsh-sandbox':
         specifier: workspace:*
         version: link:../../packages/shell/pwsh-sandbox
-      '@deepseek-ai/dsh-read-aloud-bundle':
-        specifier: workspace:*
-        version: link:../../packages/experimental/read-aloud-bundle
       '@deepseek-ai/dsh-schedule':
         specifier: workspace:*
         version: link:../../packages/schedule/schedule
