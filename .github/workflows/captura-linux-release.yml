@@ -1,0 +1,76 @@
+name: Captura Linux Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.3.0); defaults to current ref'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: captura-linux-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  package-linux-x64:
+    name: Build & upload Linux x64 bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v ]]; then
+            VER="$(node -p "require('./plugins/tui/package.json').version")"
+            TAG="v${VER}"
+          else
+            VER="${TAG#v}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace artifacts and Web UI
+        run: pnpm run build:artifacts
+
+      - name: Package Captura Linux / Omarchy distribution
+        run: node local/package-linux.mjs --version "${{ steps.meta.outputs.version }}" --skip-build
+
+      - name: Ensure GitHub Release exists and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" --repo "${{ github.repository }}" --clobber \
+            dist-release/captura-*-linux-*.tar.gz \
+            dist-release/my-personal-agent-tui-*.tgz \
+            dist-release/PKGBUILD \
+            dist-release/SHA256SUMS.txt
