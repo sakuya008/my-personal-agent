@@ -204,6 +204,18 @@ elif [ "$1" == "tui" ]; then
   ensure_tui_profile
 fi
 
+# When launching TUI directly from $HOME, enter the unified default workspace (matching the Web
+# service's ~/Work) so per-task subfolders don't clutter ~. Launching from any other directory
+# preserves that project's working directory.
+if [[ "\${1:-}" == "tui" ]]; then
+  default_tui_dir="\${ZZX_TUI_DEFAULT_DIR:-$HOME/Work}"
+  home_real="$(cd "$HOME" && pwd -P)"
+  if [[ "$(pwd -P)" == "$home_real" ]]; then
+    mkdir -p "$default_tui_dir"
+    cd "$default_tui_dir"
+  fi
+fi
+
 exec node "$runtime_dir/lib/bin.js" "$@"
 `
 }
