@@ -1,74 +1,56 @@
-# DeepSeek Harness
+# Captura
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
+**Captura** is a private, self-hosted personal AI agent workspace for Linux (with first-class Arch / Omarchy integration), featuring a fast Nord-styled terminal UI (`zzx` / `captura`) and a shared Web UI.
 
-It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
+Captura is forked from and built on top of **[DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness)** and its [Cordis](https://github.com/cordiverse/cordis) plugin architecture, stripped of all telemetry and cloud lock-in, and extended with a custom Ink terminal front end and Linux desktop packaging.
 
-Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+## Key Features
 
-## Developer preview
+- **Privacy-first local baseline**: Removes telemetry, OTel uploads, upstream cloud account/model bindings, registry probes, and built-in web search/fetch; connect only the local or OpenAI-compatible model endpoints you configure. See `local/README.md` for the full privacy audit.
+- **Native Terminal UI (`zzx` / `captura`)**:
+  - **Historical Session Browser**: Press `←` on an empty prompt (or run `/sessions`) to open a split session browser with instant title/path filtering, SQLite FTS full-text search, `Tab` scope switching (All vs Current dir, including Web sessions), scrollable read-only previews, clean screen-reset switching, `/prev` toggle, and one-key `+ New conversation` (`/new`, `Ctrl+N`).
+  - **Terminal Image Viewing**: Automatic inline 24-bit TrueColor half-block (`▀`) thumbnails (works in Alacritty, Foot, Kitty, Ghostty, and tmux) plus a `/view` split gallery that opens full-resolution originals in `omaview` (`xdg-open`).
+  - **Rich Agent Workflow**: Interactive `/model` & reasoning-effort picker, mid-turn `» Steer` / `◦ Queue` delivery (`Tab`), `@` workspace file fuzzy completion, `Ctrl+V` clipboard image/file paste, drag-and-drop attachments, `Ctrl+O` expanded tool/thinking inspection, and per-turn diff summaries. See `plugins/tui/README.md`.
+- **Unified Web UI & Omarchy Desktop**: Web UI (`zzx web`, default port `3080`) shares sessions, model routes, and MCP servers with the TUI under `~/.personal-agent`. Includes an Omarchy top-bar launcher widget (`local/omarchy-plugin/`) and a systemd user service template.
 
-DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
+## Install from Releases
 
-Review the [safety notice](SAFETY.md) before running the project.
+Requires **Linux x86_64** and **Node.js >= 24** (optional: `imagemagick` for inline terminal image thumbnails, `wl-clipboard` or `xclip` for clipboard paste, `xdg-utils` for opening full images).
 
-## Run
+| Environment | Download from [Releases](https://github.com/sakuya008/my-personal-agent/releases) | Install |
+|---|---|---|
+| **Arch Linux / Omarchy (Recommended)** | `captura-<ver>-1-x86_64.pkg.tar.zst` | `sudo pacman -U captura-<ver>-1-x86_64.pkg.tar.zst` |
+| **Other Linux / No `sudo`** | `captura-<ver>-linux-x64.tar.gz` | `tar -xzf captura-<ver>-linux-x64.tar.gz && cd captura-<ver>-linux-x64 && ./install.sh` |
+| Existing `dsh` users (TUI plugin only) | `my-personal-agent-tui-<ver>.tgz` | Not needed for new users |
 
-### Run from `npm`
-
-Install `Node.js`, then run:
+After installing, run `zzx` (or `captura`) to open the terminal UI, or `zzx web` to open the Web UI at `http://127.0.0.1:3080` and configure models & MCP:
 
 ```sh
-npx @deepseek-ai/dsh web
+zzx
+zzx web
 ```
 
-The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
-
-### Run from source
-
-To run from a repository checkout:
+## Run from Source
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/sakuya008/my-personal-agent.git
+cd my-personal-agent
 pnpm install
-pnpm run build
-pnpm dsh web
+pnpm run build:artifacts
+./local/bin/zzx
 ```
 
-`pnpm run build` prepares the repository artifacts. `pnpm dsh web` uses those built artifacts without rebuilding.
+To build standalone Linux release tarballs and an Arch `PKGBUILD` locally:
 
-## Community and support
-
-- Submit feedback or bug reports through [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions).
-- Add the [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic to your plugin repository for discoverability.
-- Join <a href="https://discord.gg/4MrtZUhpxg">DeepSeek Harness Discord community</a>.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Development
-
-Start with the [development guide](docs/development.md) and [architecture documentation](docs/architecture.md).
-
-`pnpm run dev:web` builds, serves, and rebuilds client bundles on source edits in one terminal, and `make help` lists the matching Make targets for Web and Desktop; the guide's application commands section owns the full table.
-
-For agents, follow [AGENTS.md](AGENTS.md).
-
-## Citation
-
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
+```sh
+node local/package-linux.mjs --skip-build
 ```
+
+## Based on DeepSeek Harness (`dsh`)
+
+Captura builds upon the open-source [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai/deepseek-harness) agent framework by DeepSeek AI and its [Cordis](https://github.com/cordiverse/cordis) plugin system. Upstream core documentation and architecture guides remain available under [docs/](docs/development.md).
 
 ## License
 

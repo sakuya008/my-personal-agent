@@ -1,93 +1,66 @@
-# DeepSeek Harness
+# Captura
 
 [English](README.md) | 中文
 
-DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
+**Captura** 是一个面向 Linux（深度适配 Arch / Omarchy 桌面）的私有、自托管个人 AI 智能体工作空间，提供高速 Nord 风格终端界面（`zzx` / `captura`）与共享会话的 Web 界面。
 
-它构建于**一切皆插件**的架构之上，由 [Cordis](https://github.com/cordiverse/cordis) 驱动，其设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)。
+本项目基于开源智能体框架 **[DeepSeek Harness（`dsh`）](https://github.com/deepseek-ai/deepseek-harness)** 及其 [Cordis](https://github.com/cordiverse/cordis) 插件架构二次开发：移除了所有遥测、云端账号绑定与外发探测，并新增了独立设计的 Ink 终端交互前端以及 Linux / Omarchy 发行包体系。
 
-文档：[https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+<a id="key-features"></a>
 
-## 开发者预览
+## 核心特性
 
-DeepSeek Harness 处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
+- **隐私优先的本地基线**：彻底移除遥测、OTel 上传、官方云端账号/模型路由、插件注册表探测及内置联网抓取；仅连接你自己配置的本地模型或 OpenAI 兼容端点。完整改动清单见 `local/README.md`。
+- **原生终端界面（`zzx` / `captura`）**：
+  - **分栏历史会话浏览器**：空输入框按 `←`（或 `/sessions`）一键唤起，支持标题/路径实时过滤与 SQLite FTS 全文检索、`Tab` 切换全部（含跨目录与 Web 会话）/ 当前目录、右侧只读预览与翻页、清屏防串屏切换、`/prev` 切回上一会话，以及顶部 `+ New conversation`（`/new`、`Ctrl+N`）随时开启新对话。
+  - **终端内看图与原图查看**：自动在对话流内渲染 24-bit TrueColor 半块（`▀`）彩色缩略图（Alacritty / Foot / Kitty / Ghostty / tmux 全兼容），并支持 `/view` 分栏图片画廊与一键调用 `omaview`（`xdg-open`）查看高清原图。
+  - **完整智能体交互**：交互式 `/model` 模型与推理强度切换、运行中 `» Steer` / `◦ Queue` 插话与排队（`Tab` 切换）、`@` 工作区文件模糊补全、`Ctrl+V` 剪贴板贴图/贴文件、文件拖放附带、`Ctrl+O` 展开思考与工具详情以及回合文件改动摘要。详见 `plugins/tui/README.md`。
+- **共享 Web UI 与 Omarchy 集成**：Web 端（`zzx web`，默认端口 `3080`）与 TUI 共用 `~/.personal-agent` 下的会话、模型路由和 MCP 配置；附带 Omarchy 顶部状态栏启动器组件（`local/omarchy-plugin/`）与 systemd 用户常驻服务模板。
 
-运行本项目前，请阅读[安全说明](SAFETY.zh.md)。
+<a id="install-from-releases"></a>
 
-<a id="run"></a>
+## 从 Releases 安装
 
-## 运行
+环境要求：**Linux x86_64**、**Node.js >= 24**（可选依赖：`imagemagick` 用于终端缩略图预览，`wl-clipboard` 或 `xclip` 用于剪贴板粘贴，`xdg-utils` 用于打开高清原图）。
 
-### 通过 `npm` 运行
+| 使用环境 | 前往 [Releases](https://github.com/sakuya008/my-personal-agent/releases) 下载 | 安装方式 |
+|---|---|---|
+| **Arch Linux / Omarchy（推荐）** | `captura-<ver>-1-x86_64.pkg.tar.zst` | `sudo pacman -U captura-<ver>-1-x86_64.pkg.tar.zst` |
+| **其他 Linux / 免 `sudo`** | `captura-<ver>-linux-x64.tar.gz` | `tar -xzf captura-<ver>-linux-x64.tar.gz && cd captura-<ver>-linux-x64 && ./install.sh` |
+| 已有 `dsh` 主程序（仅装 TUI 插件） | `my-personal-agent-tui-<ver>.tgz` | 新用户无需下载 |
 
-安装 `Node.js`，然后运行：
+安装完成后，运行 `zzx`（或 `captura`）启动终端界面，或运行 `zzx web` 在 `http://127.0.0.1:3080` 打开网页端配置模型与 MCP：
 
 ```sh
-npx @deepseek-ai/dsh web
+zzx
+zzx web
 ```
-
-该命令默认会在 `http://127.0.0.1:3080` 启动 Web UI，本机启动时还会用默认浏览器打开页面。通过 SSH 启动时只打印宿主机 URL，因为本地转发地址由 SSH 客户端或编辑器持有。传入 `--no-open` 可仅运行服务器而不打开浏览器。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
 
 <a id="run-from-source"></a>
 
-### 从源码运行
-
-如需从仓库源码运行：
+## 从源码运行
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/sakuya008/my-personal-agent.git
+cd my-personal-agent
 pnpm install
-pnpm run build
-pnpm dsh web
+pnpm run build:artifacts
+./local/bin/zzx
 ```
 
-`pnpm run build` 会准备仓库产物。`pnpm dsh web` 会直接使用这些已构建产物，不会重新构建。
+在本地一键构建 Linux 独立发行包与 Arch `PKGBUILD`：
 
-## 社区与支持
-
-- 通过 [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions) 提交反馈或 bug 报告。
-- 为你的插件仓库添加 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，便于被发现。
-- 欢迎加入 DeepSeek Harness 企微群！扫描下方二维码填写入群问卷，小助手会定期发送入群邀请。
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">入群问卷</th>
-      <th align="center">微信公众号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center"><a href="https://trtgsjkv6r.feishu.cn/share/base/form/shrcnIt5twSVdLGD52KJBckGCgg"><img src="https://cdn.deepseek.com/harness/readme/community-wecom-survey.png" alt="DeepSeek Harness 入群问卷二维码" width="180" height="180"></a></td>
-      <td align="center"><img src="https://cdn.deepseek.com/harness/readme/community-wechat-official-account.png" alt="DeepSeek Harness 团队微信公众号二维码" width="180" height="180"></td>
-    </tr>
-  </tbody>
-</table>
-
-## 参与贡献
-
-参见 [CONTRIBUTING.md](CONTRIBUTING.zh.md)。
-
-## 开发
-
-请先阅读[开发指南](docs/development.zh.md)与[架构文档](docs/architecture.zh.md)。
-
-`pnpm run dev:web` 会在一个终端里完成构建、启动，并在源码修改时重建 client bundle；`make help` 列出 Web 与 Desktop 对应的 Make target。完整表格见开发指南的「应用命令」一节。
-
-面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
-
-## 引用
-
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
+```sh
+node local/package-linux.mjs --skip-build
 ```
+
+<a id="based-on-deepseek-harness-dsh"></a>
+
+## 基于 DeepSeek Harness（`dsh`）
+
+Captura 基于 DeepSeek AI 开源的 [DeepSeek Harness（`dsh`）](https://github.com/deepseek-ai/deepseek-harness) 智能体框架及其 [Cordis](https://github.com/cordiverse/cordis) 插件体系构建。上游核心的开发指南与架构文档保留在 [docs/](docs/development.zh.md) 目录中供参考。
+
+<a id="license"></a>
 
 ## 许可证
 
