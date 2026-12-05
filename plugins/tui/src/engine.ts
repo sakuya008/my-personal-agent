@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -40,6 +40,14 @@ import {
 } from './attachments.ts'
 import { isSubagentsDisabled } from './web-config.ts'
 import { extractLastCodeBlock, writeClipboard } from './workspace.ts'
+import {
+  extractLocalImagePaths,
+  openImageExternally,
+  renderHalfBlockImage,
+  type ConversationImage,
+  type ImageSource,
+  type RenderedHalfBlock,
+} from './images.ts'
 
 /** One compact attachment badge shown on a committed user message. */
 export interface UserAttachmentBadge {
@@ -117,6 +125,14 @@ export type Item =
     readonly deleted: number
   }
   | { readonly kind: 'notice'; readonly id: string; readonly tone: 'info' | 'error' | 'warn' | 'ok'; readonly text: string }
+  | {
+    readonly kind: 'image'
+    readonly id: string
+    readonly imageIndex: number
+    readonly name: string
+    readonly meta: string
+    readonly lines: readonly string[]
+  }
 
 /** A pending approval question shown in place of the input box. */
 export interface PendingApproval {
@@ -129,17 +145,61 @@ export interface PendingQuestion {
   readonly items: readonly AskUserQuestionItem[]
 }
 
-/** A stored Session offered by the resume picker. */
+/** Scope filter for the interactive historical session browser. */
+export type SessionBrowserScope = 'all' | 'cwd'
+
+/** A stored or live Session offered by the session browser / resume picker. */
 export interface ResumeChoice {
   readonly id: string
   readonly title: string
+  readonly cwd: string | null
   readonly createdAt: number
+  readonly updatedAt: number
+  readonly live: boolean
+  readonly isCurrent: boolean
+  readonly snippet?: string | undefined
+}
+
+/** One compact message entry displayed inside the read-only session preview pane. */
+export interface SessionPreviewEntry {
+  readonly role: 'user' | 'assistant' | 'tool'
+  readonly text: string
+}
+
+/** Read-only snapshot preview for the highlighted historical session. */
+export interface SessionPreview {
+  readonly id: string
+  readonly loading: boolean
+  readonly error?: string | undefined
+  readonly cwd: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly turns: number
+  readonly messages: readonly SessionPreviewEntry[]
+}
+
+/** State for the interactive session browser opened via `←` or `/sessions`. */
+export interface SessionBrowserState {
+  readonly scope: SessionBrowserScope
+  readonly query: string
+  readonly loading: boolean
+  readonly choices: readonly ResumeChoice[]
+  readonly preview: SessionPreview | null
 }
 
 /** Command offered by the slash completion menu. */
 export interface CommandChoice {
   readonly name: string
   readonly description: string
+}
+
+/** State for the interactive image gallery opened via `/view` or `/img`. */
+export interface ImageViewerState {
+  readonly images: readonly ConversationImage[]
+  readonly loading: boolean
+  readonly rendered: RenderedHalfBlock | null
+  readonly renderedId: string | null
+  readonly error?: string | undefined
 }
 
 /** Everything the components render. Replaced, never mutated. */
@@ -153,8 +213,12 @@ export interface TuiState {
   readonly busy: boolean
   readonly turnStartedAt: number | null
   readonly outputTokens: number
+  /** Monotonic counter bumped whenever the transcript is cleanly replaced (session switch / new). */
+  readonly viewEpoch: number
   readonly approval: PendingApproval | null
-  readonly resumeChoices: readonly ResumeChoice[] | null
+  readonly sessionBrowser: SessionBrowserState | null
+  readonly imageViewer: ImageViewerState | null
+  readonly images: readonly ConversationImage[]
   readonly modelChoices: readonly ModelChoice[] | null
   readonly question: PendingQuestion | null
   readonly pendingAttachments: readonly PendingAttachment[]
@@ -183,18 +247,21 @@ export interface StartOptions {
 }
 
 const BUILTIN_COMMANDS: readonly CommandChoice[] = [
-  { name: 'help', description: 'Show commands and keys' },
+  { name: 'new', description: 'Open a new conversation session (clears screen)' },
+  { name: 'sessions', description: 'Browse, preview, and switch historical sessions (← on empty prompt)' },
+  { name: 'prev', description: 'Switch back to the previous conversation' },
   { name: 'model', description: 'Switch model and reasoning effort (/model)' },
+  { name: 'mode', description: 'Show or set the permission mode' },
   { name: 'file', description: 'Attach file(s) or paste clipboard image (/file <path>)' },
+  { name: 'view', description: 'Preview images in terminal or open in omaview (/view [#|path])' },
   { name: 'copy', description: 'Copy latest reply or code block (/copy [code])' },
+  { name: 'help', description: 'Show commands and keys' },
   { name: 'export', description: 'Export conversation to Markdown (/export [path])' },
   { name: 'skills', description: 'List installed skills available to the agent' },
   { name: 'jobs', description: 'Show background jobs for this session' },
   { name: 'steer', description: 'Steer the running agent immediately (/steer <msg>)' },
   { name: 'queue', description: 'Queue a follow-up or clear queued items (/queue clear)' },
-  { name: 'new', description: 'Start a new conversation' },
-  { name: 'resume', description: 'Resume a conversation from this directory' },
-  { name: 'mode', description: 'Show or set the permission mode' },
+  { name: 'resume', description: 'Browse or resume a session (/resume [id])' },
   { name: 'exit', description: 'Quit' },
 ]
 
@@ -304,6 +371,7 @@ function formatTranscriptMarkdown(state: TuiState): string {
     switch (item.kind) {
       case 'header':
       case 'notice':
+      case 'image':
         break
       case 'user': {
         parts.push('---', '', '## User', '')
@@ -361,25 +429,43 @@ export class TuiEngine {
   private approvalAnswer: ((outcome: ApprovalOutcome) => void) | undefined
   private questionAnswer: ((answers: AskUserQuestionAnswerItem[] | 'cancelled') => void) | undefined
   private notifyScheduled = false
+  private viewEpoch = 0
+  private previousSessionId: string | null = null
+  private screenClearer: (() => void) | undefined
+  private sessionCatalog: readonly ResumeChoice[] = []
+  private readonly previewCache = new Map<string, SessionPreview>()
+  private searchTimer: ReturnType<typeof setTimeout> | undefined
+  private searchToken = 0
+  private previewToken = 0
+  private imagePreviewToken = 0
   private readonly disposers: (() => void)[] = []
 
   /**
    * @param ctx - plugin context carrying the core services.
    * @param cwd - working directory recorded for new Sessions.
    * @param commandCache - file remembering the registry's commands for menus shown before a Session exists.
+   * @param background - terminal background hex colour used when flattening transparent images.
    */
-  constructor(private readonly ctx: Context, cwd: string, private readonly commandCache: string) {
+  constructor(
+    private readonly ctx: Context,
+    cwd: string,
+    private readonly commandCache: string,
+    private readonly background = '#2e3440',
+  ) {
     const selection = ctx.get('agentDefaultModel')?.currentSelection()
     const dshHome = ctx.get('profileContext')?.home ?? dirname(commandCache)
     this.state = {
-      done: [{ kind: 'header', id: 'header' }],
+      done: [{ kind: 'header', id: 'header-0' }],
       live: [],
       stream: null,
       busy: false,
       turnStartedAt: null,
       outputTokens: 0,
+      viewEpoch: 0,
       approval: null,
-      resumeChoices: null,
+      sessionBrowser: null,
+      imageViewer: null,
+      images: [],
       modelChoices: null,
       question: null,
       pendingAttachments: [],
@@ -459,6 +545,11 @@ export class TuiEngine {
     )
   }
 
+  /** Register a terminal screen clearer invoked before cleanly switching or resetting transcripts. */
+  setScreenClearer(clearer: (() => void) | undefined): void {
+    this.screenClearer = clearer
+  }
+
   /** Current view state. */
   getState = (): TuiState => this.state
 
@@ -533,17 +624,42 @@ export class TuiEngine {
       if (resumeId === undefined) this.notice('info', 'No earlier conversation in this directory; starting a new one.')
     }
     if (resumeId === undefined) await this.newSession(false)
-    else await this.resume(resumeId)
+    else await this.resume(resumeId, { clearScreen: false })
+  }
+
+  /** Clear the terminal scrollback and reset `<Static>` transcript state for a clean view switch. */
+  private resetTranscript(): void {
+    this.viewEpoch += 1
+    this.screenClearer?.()
+    this.set({
+      viewEpoch: this.viewEpoch,
+      done: [{ kind: 'header', id: `header-${this.viewEpoch}` }],
+      live: [],
+      stream: null,
+      todos: [],
+      planActive: false,
+      goal: null,
+      jobs: [],
+      contextUsage: null,
+      images: [],
+      imageViewer: null,
+    })
   }
 
   /**
    * Start a fresh Session.
-   * @param announce - whether to print a divider in the transcript.
+   * @param announce - whether to clear the previous transcript and announce a new conversation.
    */
   async newSession(announce = true): Promise<void> {
-    if (this.agent !== undefined && this.agent.status === 'running') this.agent.cancel({ kind: 'user' })
+    if (this.agent !== undefined) {
+      if (this.agent.id !== '') this.previousSessionId = this.agent.id
+      if (this.agent.status === 'running') this.agent.cancel({ kind: 'user' })
+    }
     // The Session is created with the first message, so an unused screen leaves no empty conversation.
     this.agent = undefined
+    if (announce && (this.state.done.length > 1 || this.state.sessionId !== '')) {
+      this.resetTranscript()
+    }
     this.set({
       sessionId: '',
       busy: false,
@@ -588,12 +704,21 @@ export class TuiEngine {
   }
 
   /**
-   * Resume a stored Session and replay its transcript.
+   * Resume a stored Session and cleanly replay its transcript.
    * @param id - Session id.
+   * @param options - whether to clear the previous screen before replaying.
    */
-  async resume(id: string): Promise<void> {
+  async resume(id: string, options: { readonly clearScreen?: boolean } = {}): Promise<void> {
     const agents = this.ctx.get('agents')
     if (agents === undefined) throw new Error('the agents service is not available')
+    if (this.agent !== undefined && this.agent.id === id) {
+      this.notice('info', 'Already viewing this conversation.')
+      return
+    }
+    const prevId = this.agent?.id ?? (this.state.sessionId !== '' ? this.state.sessionId : null)
+    if (this.agent !== undefined && this.agent.status === 'running') {
+      this.agent.cancel({ kind: 'user' })
+    }
     const sessionId = brandString<SessionId>(id)
     const live = agents.get(sessionId)
     const agent = live ?? (await agents.resume({
@@ -601,8 +726,13 @@ export class TuiEngine {
       agentOptions: this.agentOptions(),
       setup: (agentCtx) => { installModelSelection(agentCtx) },
     })).agent
+    if (prevId !== null && prevId !== agent.id) this.previousSessionId = prevId
+    const shouldClear = options.clearScreen ?? (this.state.done.length > 1 || prevId !== null)
+    if (shouldClear) this.resetTranscript()
     this.adopt(agent)
-    this.notice('info', `Resumed ${id}`)
+    const title = await this.ctx.get('sessionQuery')?.readTitle(sessionId).catch(() => undefined)
+    const label = title?.title !== undefined && title.title !== '' ? `${title.title} (${id.slice(0, 16)})` : id
+    this.notice('info', `Switched to ${label}`)
     for (const event of agent.session.snapshotEvents()) this.onEvent(event, true)
     // Calls whose results never arrived belonged to an interrupted turn.
     const open = this.state.live.map(item => item.kind === 'tool' ? { ...item, status: 'interrupted' as const } : item)
@@ -612,46 +742,517 @@ export class TuiEngine {
     this.refreshWorkState()
   }
 
-  /** Stored Sessions recorded in the working directory, newest first. */
-  async listResumable(): Promise<ResumeChoice[]> {
+  /** Stored Sessions recorded in the working directory (or all directories), newest first. */
+  async listResumable(scope: SessionBrowserScope = 'cwd'): Promise<ResumeChoice[]> {
     const query = this.ctx.get('sessionQuery')
     if (query === undefined) return []
+    const sessions = this.ctx.get('sessions')
     const records = await query.listSessions()
-    const own = records
-      .filter(record => record.header.cwd === this.state.cwd && record.header.origin !== 'subagent'
-        && record.header.id !== this.agent?.id)
+    const currentId = this.agent?.id ?? this.state.sessionId
+    const candidates = records
+      .filter((record) => {
+        if (record.header.origin === 'subagent') return false
+        if (scope === 'cwd' && record.header.cwd !== this.state.cwd) return false
+        return true
+      })
       .sort((a, b) => b.header.createdAt - a.header.createdAt)
-      .slice(0, 20)
-    const titled = await Promise.all(own.map(async record => ({
-      id: record.header.id,
-      createdAt: record.header.createdAt,
-      title: (await query.readTitle(record.header.id).catch(() => undefined))?.title,
-    })))
-    // A Session gets its title from the first prompt; untitled ones never held a conversation.
-    return titled
-      .flatMap((choice): ResumeChoice[] => choice.title === undefined || choice.title === ''
-        ? []
-        : [{ id: choice.id, createdAt: choice.createdAt, title: choice.title }])
-      .slice(0, 12)
+      .slice(0, 120)
+    if (candidates.length === 0) return []
+    const snapshots = await query.readTitleSnapshots(candidates.map(record => record.header.id))
+    const byId = new Map<string, string>()
+    for (const result of snapshots) {
+      if (result.status === 'fulfilled' && result.value.title?.title !== undefined && result.value.title.title !== '') {
+        byId.set(result.sessionId, result.value.title.title)
+      }
+    }
+    const items: ResumeChoice[] = []
+    for (const record of candidates) {
+      const id = record.header.id
+      const isCurrent = currentId !== '' && id === currentId
+      const title = byId.get(id)
+      // Untracked/blank sessions without a title are skipped unless currently attached.
+      if ((title === undefined || title === '') && !isCurrent) continue
+      let updatedAt = record.header.createdAt
+      const liveSession = sessions?.get(id)
+      if (liveSession !== undefined) {
+        try {
+          const meta = query.getListMetadata(liveSession)
+          if (meta.lastPromptAt !== null && meta.lastPromptAt > updatedAt) updatedAt = meta.lastPromptAt
+        } catch {
+          // Projection metadata is best-effort.
+        }
+      }
+      items.push({
+        id,
+        title: title && title !== '' ? title : '(Current conversation)',
+        cwd: record.header.cwd ?? null,
+        createdAt: record.header.createdAt,
+        updatedAt,
+        live: record.live,
+        isCurrent,
+      })
+    }
+    return items.sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  /** Open the resume picker. */
-  async openResumePicker(): Promise<void> {
-    const choices = await this.listResumable()
-    if (choices.length === 0) {
-      this.notice('info', 'No earlier conversation in this directory.')
+  /** Filter the cached session catalog locally by scope and search query. */
+  private filterCatalog(scope: SessionBrowserScope, query: string): ResumeChoice[] {
+    const q = query.trim().toLowerCase()
+    return this.sessionCatalog.filter((item) => {
+      if (scope === 'cwd' && item.cwd !== this.state.cwd) return false
+      if (q === '') return true
+      return item.title.toLowerCase().includes(q)
+        || (item.cwd?.toLowerCase().includes(q) ?? false)
+        || item.id.toLowerCase().includes(q)
+    })
+  }
+
+  /** Open the interactive historical session browser (triggered by `←` on empty prompt or `/sessions`). */
+  async openSessionBrowser(initialScope: SessionBrowserScope = 'all'): Promise<void> {
+    this.previewCache.clear()
+    this.searchToken += 1
+    this.previewToken += 1
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer)
+      this.searchTimer = undefined
+    }
+    this.set({
+      sessionBrowser: {
+        scope: initialScope,
+        query: '',
+        loading: true,
+        choices: [],
+        preview: null,
+      },
+    })
+    const catalog = await this.listResumable('all')
+    this.sessionCatalog = catalog
+    // Guard in case the user dismissed the browser while the catalog was loading.
+    if (this.state.sessionBrowser === null) return
+    const activeScope = this.state.sessionBrowser.scope
+    const choices = this.filterCatalog(activeScope, this.state.sessionBrowser.query)
+    this.set({
+      sessionBrowser: {
+        ...this.state.sessionBrowser,
+        loading: false,
+        choices,
+      },
+    })
+    if (choices[0] !== undefined) void this.loadSessionPreview(choices[0].id)
+  }
+
+  /** Update the search query inside the session browser (instant local filter + debounced FTS). */
+  setSessionBrowserQuery(query: string): void {
+    const browser = this.state.sessionBrowser
+    if (browser === null) return
+    const localChoices = this.filterCatalog(browser.scope, query)
+    this.set({
+      sessionBrowser: {
+        ...browser,
+        query,
+        choices: localChoices,
+        preview: localChoices.length === 0 ? null : browser.preview,
+      },
+    })
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer)
+      this.searchTimer = undefined
+    }
+    const trimmed = query.trim()
+    const token = ++this.searchToken
+    if (trimmed.length < 2) return
+    this.searchTimer = setTimeout(() => {
+      void this.runSessionFullTextSearch(trimmed, browser.scope, token)
+    }, 180)
+  }
+
+  private async runSessionFullTextSearch(queryText: string, scope: SessionBrowserScope, token: number): Promise<void> {
+    const query = this.ctx.get('sessionQuery')
+    if (query === undefined) return
+    try {
+      const page = await query.searchSessions({
+        query: queryText,
+        ...(scope === 'cwd' ? { sessionFilters: [{ kind: 'cwd', values: [this.state.cwd] }] } : {}),
+        limit: 40,
+      })
+      if (token !== this.searchToken || this.state.sessionBrowser === null) return
+      const local = this.filterCatalog(scope, queryText)
+      const catalogById = new Map(this.sessionCatalog.map(item => [item.id, item]))
+      const merged = new Map<string, ResumeChoice>()
+      for (const item of local) merged.set(item.id, item)
+      const missingIds: SessionId[] = []
+      for (const hit of page.items) {
+        if (hit.header.origin === 'subagent') continue
+        const existing = merged.get(hit.header.id) ?? catalogById.get(hit.header.id)
+        const snippet = hit.bestMatch.snippet.replace(/\s+/g, ' ').trim()
+        if (existing !== undefined) {
+          merged.set(hit.header.id, { ...existing, snippet })
+        } else {
+          missingIds.push(hit.header.id)
+        }
+      }
+      if (missingIds.length > 0) {
+        const titles = await query.readTitleSnapshots(missingIds)
+        if (token !== this.searchToken || this.state.sessionBrowser === null) return
+        const titleById = new Map<string, string>()
+        for (const entry of titles) {
+          if (entry.status === 'fulfilled' && entry.value.title?.title !== undefined) {
+            titleById.set(entry.sessionId, entry.value.title.title)
+          }
+        }
+        const currentId = this.agent?.id ?? this.state.sessionId
+        for (const hit of page.items) {
+          if (merged.has(hit.header.id) || hit.header.origin === 'subagent') continue
+          const title = titleById.get(hit.header.id)
+          if (title === undefined || title === '') continue
+          merged.set(hit.header.id, {
+            id: hit.header.id,
+            title,
+            cwd: hit.header.cwd ?? null,
+            createdAt: hit.header.createdAt,
+            updatedAt: Math.max(hit.header.createdAt, hit.bestMatch.time),
+            live: hit.live,
+            isCurrent: currentId !== '' && hit.header.id === currentId,
+            snippet: hit.bestMatch.snippet.replace(/\s+/g, ' ').trim(),
+          })
+        }
+      }
+      const combined = [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+      if (token !== this.searchToken || this.state.sessionBrowser === null) return
+      this.set({
+        sessionBrowser: {
+          ...this.state.sessionBrowser,
+          choices: combined,
+        },
+      })
+    } catch {
+      // Full-text search is an enhancement over local title/path filtering.
+    }
+  }
+
+  /** Toggle the session browser between all directories and the current directory. */
+  toggleSessionBrowserScope(): void {
+    const browser = this.state.sessionBrowser
+    if (browser === null) return
+    const nextScope: SessionBrowserScope = browser.scope === 'all' ? 'cwd' : 'all'
+    const nextChoices = this.filterCatalog(nextScope, browser.query)
+    this.set({
+      sessionBrowser: {
+        ...browser,
+        scope: nextScope,
+        choices: nextChoices,
+        preview: nextChoices.length === 0 ? null : browser.preview,
+      },
+    })
+    if (browser.query.trim().length >= 2) {
+      const token = ++this.searchToken
+      void this.runSessionFullTextSearch(browser.query.trim(), nextScope, token)
+    }
+  }
+
+  /** Read a lightweight, read-only transcript preview for the highlighted session without activating it. */
+  async loadSessionPreview(id: string): Promise<void> {
+    const browser = this.state.sessionBrowser
+    if (browser === null) return
+    const cached = this.previewCache.get(id)
+    if (cached !== undefined && id !== this.agent?.id) {
+      if (browser.preview?.id !== id || browser.preview.loading) {
+        this.set({ sessionBrowser: { ...browser, preview: cached } })
+      }
       return
     }
-    this.set({ resumeChoices: choices })
+    const meta = browser.choices.find(item => item.id === id)
+    const token = ++this.previewToken
+    this.set({
+      sessionBrowser: {
+        ...browser,
+        preview: {
+          id,
+          loading: true,
+          cwd: meta?.cwd ?? null,
+          createdAt: meta?.createdAt ?? Date.now(),
+          updatedAt: meta?.updatedAt ?? Date.now(),
+          turns: 0,
+          messages: [],
+        },
+      },
+    })
+    const query = this.ctx.get('sessionQuery')
+    if (query === undefined) return
+    try {
+      const snapshot = await query.readSession(brandString<SessionId>(id))
+      if (token !== this.previewToken || this.state.sessionBrowser === null) return
+      const messages: SessionPreviewEntry[] = []
+      let turns = 0
+      let updatedAt = snapshot.session.createdAt
+      for (const event of snapshot.events) {
+        if (event.time > updatedAt) updatedAt = event.time
+        if (event.type === 'user/message' && event.data.source.kind === 'user') {
+          turns += 1
+          const text = textOf(event.data.content).trim()
+          const badges = attachmentBadgesOf(event.data.content)
+          const prefix = badges.length > 0 ? `[${badges.map(badge => badge.label).join(', ')}] ` : ''
+          const combined = `${prefix}${text}`.trim()
+          if (combined !== '') {
+            messages.push({ role: 'user', text: combined.length > 500 ? `${combined.slice(0, 499)}…` : combined })
+          }
+        } else if (event.type === 'assistant/message') {
+          const text = textOf(event.data.message.content).trim()
+          if (text !== '') {
+            messages.push({ role: 'assistant', text: text.length > 700 ? `${text.slice(0, 699)}…` : text })
+          }
+        } else if (event.type === 'tool/call') {
+          const summary = summarizeCall(event.data.name, event.data.arguments)
+          messages.push({ role: 'tool', text: `${event.data.name}(${summary})` })
+        }
+      }
+      const preview: SessionPreview = {
+        id,
+        loading: false,
+        cwd: snapshot.session.cwd ?? null,
+        createdAt: snapshot.session.createdAt,
+        updatedAt,
+        turns,
+        messages: messages.slice(-40),
+      }
+      this.previewCache.set(id, preview)
+      if (token !== this.previewToken || this.state.sessionBrowser === null) return
+      this.set({ sessionBrowser: { ...this.state.sessionBrowser, preview } })
+    } catch (error: unknown) {
+      if (token !== this.previewToken || this.state.sessionBrowser === null) return
+      this.set({
+        sessionBrowser: {
+          ...this.state.sessionBrowser,
+          preview: {
+            id,
+            loading: false,
+            error: error instanceof Error ? error.message : String(error),
+            cwd: meta?.cwd ?? null,
+            createdAt: meta?.createdAt ?? Date.now(),
+            updatedAt: meta?.updatedAt ?? Date.now(),
+            turns: 0,
+            messages: [],
+          },
+        },
+      })
+    }
   }
 
-  /**
-   * Close the resume picker, optionally resuming the chosen Session.
-   * @param id - chosen Session id, or undefined to dismiss.
-   */
+  /** Close the session browser without switching. */
+  closeSessionBrowser(): void {
+    this.searchToken += 1
+    this.previewToken += 1
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer)
+      this.searchTimer = undefined
+    }
+    if (this.state.sessionBrowser !== null) this.set({ sessionBrowser: null })
+  }
+
+  /** Close the session browser and switch to the chosen session (or stay if undefined / current). */
   async pickResume(id: string | undefined): Promise<void> {
-    this.set({ resumeChoices: null })
-    if (id !== undefined) await this.resume(id)
+    this.closeSessionBrowser()
+    if (id === undefined) return
+    if (this.agent !== undefined && this.agent.id === id) return
+    await this.resume(id)
+  }
+
+  /** Switch back to the previous session (MRU toggle). */
+  async switchPreviousSession(): Promise<void> {
+    const target = this.previousSessionId
+    if (target === null || target === this.agent?.id) {
+      this.notice('info', 'No previous conversation to switch back to.')
+      return
+    }
+    await this.resume(target)
+  }
+
+  /** Build the complete list of viewable images: committed conversation images plus staged pastes. */
+  private allViewableImages(): ConversationImage[] {
+    const list: ConversationImage[] = [...this.state.images]
+    for (const staged of this.state.pendingAttachments) {
+      if (staged.kind !== 'image') continue
+      list.push({
+        index: list.length + 1,
+        id: `staged-${staged.id}`,
+        name: staged.name,
+        origin: 'staged',
+        bytes: staged.bytes,
+        mediaType: staged.mediaType,
+        source: { kind: 'bytes', key: staged.id, data: staged.data, mediaType: staged.mediaType },
+      })
+    }
+    return list
+  }
+
+  /** Register one image in the current conversation (deduplicated by source key) and return it. */
+  private registerImage(input: {
+    readonly id: string
+    readonly name: string
+    readonly origin: 'user' | 'assistant' | 'tool'
+    readonly width?: number | undefined
+    readonly height?: number | undefined
+    readonly bytes?: number | undefined
+    readonly mediaType?: string | undefined
+    readonly source: ImageSource
+  }): { readonly entry: ConversationImage; readonly isNew: boolean } {
+    const existing = this.state.images.find(item =>
+      item.id === input.id
+      || (item.source.kind === 'path' && input.source.kind === 'path' && item.source.path === input.source.path))
+    if (existing !== undefined) return { entry: existing, isNew: false }
+    const entry: ConversationImage = {
+      index: this.state.images.length + 1,
+      id: input.id,
+      name: input.name,
+      origin: input.origin,
+      width: input.width,
+      height: input.height,
+      bytes: input.bytes,
+      mediaType: input.mediaType,
+      source: input.source,
+    }
+    this.set({ images: [...this.state.images, entry] })
+    return { entry, isNew: true }
+  }
+
+  /** Register image blocks from a message content array and optionally render compact inline previews. */
+  private collectContentImages(content: readonly unknown[], origin: 'user' | 'assistant' | 'tool', replay: boolean): void {
+    const store = this.ctx.get('attachments')
+    for (const block of content) {
+      if (typeof block !== 'object' || block === null) continue
+      if ((block as { type?: unknown }).type !== 'image') continue
+      const attachment = (block as { attachment?: unknown }).attachment
+      if (typeof attachment !== 'object' || attachment === null) continue
+      const ref = attachment as Partial<ImageAttachmentRef>
+      if (typeof ref.attachmentId !== 'string' || ref.attachmentId === '') continue
+      let hostPath: string | undefined
+      try {
+        hostPath = store?.imageHostPath(ref as ImageAttachmentRef)
+      } catch {
+        hostPath = undefined
+      }
+      if (hostPath === undefined) continue
+      const name = typeof ref.name === 'string' && ref.name !== '' ? ref.name : basename(hostPath)
+      const { entry, isNew } = this.registerImage({
+        id: `att-${ref.attachmentId}`,
+        name,
+        origin,
+        width: typeof ref.width === 'number' ? ref.width : undefined,
+        height: typeof ref.height === 'number' ? ref.height : undefined,
+        bytes: typeof ref.bytes === 'number' ? ref.bytes : undefined,
+        mediaType: typeof ref.mediaType === 'string' ? ref.mediaType : undefined,
+        source: { kind: 'path', path: hostPath },
+      })
+      if (!replay && isNew) void this.pushInlineImage(entry)
+    }
+  }
+
+  /** Register existing local image file paths referenced in assistant/tool text. */
+  private collectTextImages(text: string, origin: 'assistant' | 'tool', replay: boolean): void {
+    if (text === '') return
+    const paths = extractLocalImagePaths(text, this.state.cwd)
+    for (const filePath of paths) {
+      const { entry, isNew } = this.registerImage({
+        id: `path-${filePath}`,
+        name: basename(filePath),
+        origin,
+        source: { kind: 'path', path: filePath },
+      })
+      if (!replay && isNew) void this.pushInlineImage(entry)
+    }
+  }
+
+  /** Decode a compact TrueColor half-block thumbnail and append it into the committed transcript. */
+  private async pushInlineImage(entry: ConversationImage): Promise<void> {
+    const epoch = this.viewEpoch
+    try {
+      const rendered = await renderHalfBlockImage(entry.source, 38, 10, this.background)
+      if (epoch !== this.viewEpoch) return
+      const dims = entry.width !== undefined && entry.height !== undefined ? `${entry.width}×${entry.height}` : undefined
+      const size = entry.bytes !== undefined ? formatBytes(entry.bytes) : undefined
+      const meta = [dims, size].filter((part): part is string => part !== undefined).join(', ')
+      this.push({
+        kind: 'image',
+        id: `e${epoch}-img-${entry.index}-${randomUUID()}`,
+        imageIndex: entry.index,
+        name: entry.name,
+        meta,
+        lines: rendered.lines,
+      })
+    } catch {
+      // Inline preview is best-effort; `/view` still lets the user open the original externally.
+    }
+  }
+
+  /** Open the interactive image gallery (`/view` or `/img`). */
+  openImageViewer(): void {
+    const images = this.allViewableImages()
+    if (images.length === 0) {
+      this.notice('info', 'No images in this conversation yet. Paste with ctrl+v, attach with /file, or pass a path: /view <path>.')
+      return
+    }
+    this.imagePreviewToken += 1
+    this.set({
+      imageViewer: {
+        images,
+        loading: true,
+        rendered: null,
+        renderedId: null,
+      },
+    })
+  }
+
+  /** Render the half-block terminal preview for one image inside the open gallery. */
+  async renderGalleryPreview(imageId: string, maxCols: number, maxRows: number): Promise<void> {
+    const viewer = this.state.imageViewer
+    if (viewer === null) return
+    const entry = viewer.images.find(item => item.id === imageId)
+    if (entry === undefined) return
+    const token = ++this.imagePreviewToken
+    this.set({
+      imageViewer: {
+        ...viewer,
+        loading: true,
+        error: undefined,
+      },
+    })
+    try {
+      const rendered = await renderHalfBlockImage(entry.source, maxCols, maxRows, this.background)
+      if (token !== this.imagePreviewToken || this.state.imageViewer === null) return
+      this.set({
+        imageViewer: {
+          ...this.state.imageViewer,
+          loading: false,
+          rendered,
+          renderedId: imageId,
+          error: undefined,
+        },
+      })
+    } catch (error: unknown) {
+      if (token !== this.imagePreviewToken || this.state.imageViewer === null) return
+      this.set({
+        imageViewer: {
+          ...this.state.imageViewer,
+          loading: false,
+          rendered: null,
+          renderedId: imageId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      })
+    }
+  }
+
+  /** Close the interactive image gallery. */
+  closeImageViewer(): void {
+    this.imagePreviewToken += 1
+    if (this.state.imageViewer !== null) this.set({ imageViewer: null })
+  }
+
+  /** Open a tracked image in the system image viewer (`omaview` via `xdg-open`). */
+  openImageInViewer(entry: ConversationImage): string {
+    const path = openImageExternally(entry.source, entry.name)
+    this.notice('ok', `Opened Image #${entry.index} (${entry.name}) in system viewer`)
+    return path
   }
 
   /** Enumerate every configured provider/model route and its supported reasoning efforts. */
@@ -905,6 +1506,10 @@ export class TuiEngine {
 
   /** Release listeners and pending questions. */
   dispose(): void {
+    if (this.searchTimer !== undefined) {
+      clearTimeout(this.searchTimer)
+      this.searchTimer = undefined
+    }
     this.approvalAnswer?.('cancelled')
     this.questionAnswer?.('cancelled')
     for (const dispose of this.disposers.splice(0)) dispose()
@@ -1047,11 +1652,56 @@ export class TuiEngine {
           'Attach: ctrl+v / alt+v paste clipboard image or file · drag & drop files · @ fuzzy-find workspace files',
           '        /file <path...> attach file(s) · /file clear remove all · backspace on empty removes last',
           'Busy:   enter steers or queues (tab switches mode while running) · /steer <msg> · /queue <msg|clear>',
-          'Keys:   enter send · \\ + enter newline · ↑/↓ history · esc interrupt · ctrl+o expand/collapse details',
-          '        shift+tab permission mode · ctrl+c clear / quit',
+          'Keys:   enter send · \\ + enter newline · ← sessions (on empty box) · ↑/↓ history · esc interrupt',
+          '        ctrl+o expand/collapse details · shift+tab permission mode · ctrl+c clear / quit',
           `Mode:   subagents ${this.state.subagentsEnabled ? 'enabled' : 'disabled (launch with zzx --subagents to enable)'}`,
         ].join('\n'))
         return undefined
+      case 'view':
+      case 'img':
+      case 'image':
+      case 'open': {
+        if (rawArgs === '') {
+          this.openImageViewer()
+          return undefined
+        }
+        const images = this.allViewableImages()
+        const numeric = /^#?(\d+)$/.exec(rawArgs)
+        if (numeric !== null) {
+          const idx = Number(numeric[1])
+          const target = images.find(item => item.index === idx)
+          if (target === undefined) {
+            this.notice('error', `Image #${idx} not found (${images.length} available). Run /view to browse.`)
+            return undefined
+          }
+          this.openImageInViewer(target)
+          return undefined
+        }
+        if (rawArgs.toLowerCase() === 'latest' || rawArgs.toLowerCase() === 'last') {
+          const latest = images.at(-1)
+          if (latest === undefined) {
+            this.notice('info', 'No images in this conversation yet.')
+            return undefined
+          }
+          this.openImageInViewer(latest)
+          return undefined
+        }
+        const token = splitPathTokens(rawArgs)[0] ?? rawArgs
+        const resolved = resolvePathToken(token, this.state.cwd)
+        if (resolved === undefined) {
+          this.notice('error', `Invalid image path: ${rawArgs}`)
+          return undefined
+        }
+        const { entry } = this.registerImage({
+          id: `path-${resolved}`,
+          name: basename(resolved),
+          origin: 'user',
+          source: { kind: 'path', path: resolved },
+        })
+        void this.pushInlineImage(entry)
+        this.openImageInViewer(entry)
+        return undefined
+      }
       case 'copy': {
         const wantCode = rawArgs.toLowerCase() === 'code'
         let payload: string | undefined
@@ -1183,9 +1833,16 @@ export class TuiEngine {
       case 'clear':
         await this.newSession()
         return undefined
+      case 'sessions':
+      case 'history':
+        await this.openSessionBrowser('all')
+        return undefined
       case 'resume':
         if (rest[0] !== undefined) await this.resume(rest[0])
-        else await this.openResumePicker()
+        else await this.openSessionBrowser('all')
+        return undefined
+      case 'prev':
+        await this.switchPreviousSession()
         return undefined
       case 'model': {
         if (rawArgs === '') {
@@ -1255,8 +1912,9 @@ export class TuiEngine {
         const text = textOf(event.data.content)
         const attachments = attachmentBadgesOf(event.data.content)
         if (text !== '' || attachments.length > 0) {
-          this.push({ kind: 'user', id: `u${event.seq}`, text, ...(attachments.length > 0 ? { attachments } : {}) })
+          this.push({ kind: 'user', id: `e${this.viewEpoch}-u${event.seq}`, text, ...(attachments.length > 0 ? { attachments } : {}) })
         }
+        this.collectContentImages(event.data.content, 'user', replay)
         return
       }
       case 'assistant/message': {
@@ -1264,9 +1922,11 @@ export class TuiEngine {
         const reasoning = textOf(content, 'reasoning')
         const text = textOf(content)
         const items: Item[] = []
-        if (reasoning.trim() !== '') items.push({ kind: 'thinking', id: `r${event.seq}`, text: reasoning })
-        if (text.trim() !== '') items.push({ kind: 'assistant', id: `a${event.seq}`, text })
+        if (reasoning.trim() !== '') items.push({ kind: 'thinking', id: `e${this.viewEpoch}-r${event.seq}`, text: reasoning })
+        if (text.trim() !== '') items.push({ kind: 'assistant', id: `e${this.viewEpoch}-a${event.seq}`, text })
         this.set({ done: [...this.state.done, ...items], stream: null })
+        this.collectContentImages(content, 'assistant', replay)
+        this.collectTextImages(text, 'assistant', replay)
         if (!replay) this.refreshContextUsage()
         return
       }
@@ -1274,7 +1934,7 @@ export class TuiEngine {
         this.set({
           live: [...this.state.live, {
             kind: 'tool',
-            id: event.data.callId,
+            id: `e${this.viewEpoch}-t${event.data.callId}`,
             name: event.data.name,
             summary: summarizeCall(event.data.name, event.data.arguments),
             status: 'running',
@@ -1287,7 +1947,8 @@ export class TuiEngine {
       case 'tool/result': {
         if (event.surfaceOp !== 'append') return
         const message = event.data.message
-        const call = this.state.live.find(item => item.id === message.toolCallId)
+        const liveId = `e${this.viewEpoch}-t${message.toolCallId}`
+        const call = this.state.live.find(item => item.id === liveId)
         if (call === undefined || call.kind !== 'tool') return
         const rawText = textOf(message.content)
         const finished: Item = {
@@ -1300,6 +1961,8 @@ export class TuiEngine {
           done: [...this.state.done, finished],
           live: this.state.live.filter(item => item.id !== call.id),
         })
+        this.collectContentImages(message.content, 'tool', replay)
+        this.collectTextImages(rawText, 'tool', replay)
         if (!replay) this.refreshWorkState()
         return
       }
@@ -1312,7 +1975,7 @@ export class TuiEngine {
         if (summary !== undefined && summary.total > 0) {
           this.push({
             kind: 'changes',
-            id: `c${event.seq}`,
+            id: `e${this.viewEpoch}-c${event.seq}`,
             files: summary.files,
             total: summary.total,
             added: summary.added,

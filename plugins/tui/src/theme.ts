@@ -36,6 +36,10 @@ export const theme = {
   codeBlock: '#d8dee9',
   /** User prompt marker and calm mode badges. */
   user: '#88c0d0',
+  /** Status shimmer resting colour (calm deep steel blue, low glare). */
+  shimmerBase: '#527198',
+  /** Status shimmer crest colour (soft luminous bright blue, never harsh white). */
+  shimmerPeak: '#88ccf2',
 } as const
 
 /**

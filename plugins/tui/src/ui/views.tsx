@@ -9,7 +9,18 @@ import { Box, Text } from 'ink'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
-import type { ContextUsage, GoalBanner, InboxEntry, Item, JobSummary, ModelChoice, PendingApproval, ResumeChoice } from '../engine.ts'
+import type {
+  ContextUsage,
+  GoalBanner,
+  ImageViewerState,
+  InboxEntry,
+  Item,
+  JobSummary,
+  ModelChoice,
+  PendingApproval,
+  SessionBrowserState,
+  SessionPreview,
+} from '../engine.ts'
 import { markCells, parseHex, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
 import { displayWidth, Inline, Markdown } from './markdown.tsx'
@@ -139,7 +150,7 @@ export function Header({ model, effort, cwd, version, background, subagentsEnabl
         </Text>
         <Text color={theme.dim}>{tildePath(cwd)}</Text>
         <Text> </Text>
-        <Text color={theme.dim}>/help for commands · shift+tab mode · ctrl+v paste image/file</Text>
+        <Text color={theme.dim}>← sessions · /new · /help · shift+tab mode · ctrl+v paste image/file</Text>
       </Box>
     </Box>
   )
@@ -289,8 +300,8 @@ export function ItemView({ item, verbose = false }: { item: Item; verbose?: bool
       )
     }
     case 'notice': {
-      const icon = item.tone === 'error' ? '✗' : item.tone === 'warn' ? '⚠' : item.tone === 'ok' ? '✓' : '·'
-      const color = item.tone === 'error' ? theme.error : item.tone === 'warn' ? theme.warn : item.tone === 'ok' ? theme.ok : theme.dim
+      const icon = item.tone === 'error' ? '✗' : item.tone === 'warn' ? '\u26a0\ufe0e' : item.tone === 'ok' ? '✓' : '·'
+      const color = item.tone === 'error' ? theme.error : item.tone === 'warn' ? theme.cell : item.tone === 'ok' ? theme.ok : theme.dim
       return (
         <Box marginTop={1}>
           <Text color={color}>{icon} </Text>
@@ -298,6 +309,21 @@ export function ItemView({ item, verbose = false }: { item: Item; verbose?: bool
         </Box>
       )
     }
+    case 'image':
+      return (
+        <Box marginTop={1} marginLeft={2} flexDirection="column">
+          <Text>
+            <Text color={theme.cell}>📎 </Text>
+            <Text color={theme.beam} bold>[Image #{item.imageIndex}]</Text>
+            <Text color={theme.text}> {item.name}</Text>
+            {item.meta !== '' && <Text color={theme.dim}> ({item.meta})</Text>}
+            <Text color={theme.dim}> · /view {item.imageIndex}</Text>
+          </Text>
+          <Box flexDirection="column" marginTop={0}>
+            {item.lines.map((line, index) => <Text key={index}>{line}</Text>)}
+          </Box>
+        </Box>
+      )
   }
 }
 
@@ -331,8 +357,8 @@ export function statusLabel(
   return 'Working…'
 }
 
-const SHIMMER_BASE = parseHex(theme.cell) ?? [129, 161, 193]
-const SHIMMER_PEAK = parseHex(theme.strong) ?? [236, 239, 244]
+const SHIMMER_BASE = parseHex(theme.shimmerBase) ?? [82, 113, 152]
+const SHIMMER_PEAK = parseHex(theme.shimmerPeak) ?? [136, 204, 242]
 
 function shimmerHex(intensity: number): string {
   const t = Math.max(0, Math.min(1, intensity))
@@ -342,7 +368,7 @@ function shimmerHex(intensity: number): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
 }
 
-/** The working status line shown while a turn runs: smooth Braille spinner + continuous RGB shimmer. */
+/** The working status line shown while a turn runs: smooth Braille spinner + calm dark-to-bright blue shimmer. */
 export function Status({ startedAt, outputTokens, label = 'Working…' }: {
   startedAt: number | null
   outputTokens: number
@@ -357,20 +383,20 @@ export function Status({ startedAt, outputTokens, label = 'Working…' }: {
   const elapsedMs = Math.max(0, now - baseTime)
   const elapsed = Math.floor(elapsedMs / 1000)
   const chars = [...label]
-  // Continuous wall-clock sweep (~1.2s across the label, ~0.45s calm pause) with raised-cosine falloff.
-  const sweepMs = 1200
-  const pauseMs = 450
+  // Gentle wall-clock sweep (~1.5s across the label, ~0.55s calm pause) with wide raised-cosine falloff.
+  const sweepMs = 1500
+  const pauseMs = 550
   const phase = (elapsedMs % (sweepMs + pauseMs)) / sweepMs
-  const pos = phase <= 1 ? -2.8 + phase * (chars.length + 5.6) : -10
-  const halfWidth = 2.8
+  const halfWidth = 3.2
+  const pos = phase <= 1 ? -halfWidth + phase * (chars.length + halfWidth * 2) : -10
   return (
     <Box marginTop={1}>
-      <Text color={theme.beam}>{SPINNER[Math.floor(elapsedMs / 80) % SPINNER.length]} </Text>
+      <Text color={theme.cell}>{SPINNER[Math.floor(elapsedMs / 80) % SPINNER.length]} </Text>
       <Text>
         {chars.map((char, index) => {
           const d = (index - pos) / halfWidth
           const intensity = Math.abs(d) < 1 ? 0.5 * (1 + Math.cos(Math.PI * d)) : 0
-          return <Text key={index} color={intensity > 0.02 ? shimmerHex(intensity) : theme.cell}>{char}</Text>
+          return <Text key={index} color={intensity > 0.02 ? shimmerHex(intensity) : theme.shimmerBase}>{char}</Text>
         })}
       </Text>
       <Text color={theme.dim}>
@@ -493,7 +519,7 @@ export function WorkPanel({ goal, todos, jobs }: {
       )}
       {jobs.length > 0 && (
         <Text>
-          <Text color={theme.warn} bold>⚙ Jobs ({jobs.length}): </Text>
+          <Text color={theme.warn} bold>◈ Jobs ({jobs.length}): </Text>
           <Text color={theme.dim}>{jobs.slice(0, 3).map(job => job.label).join(' · ')}</Text>
         </Text>
       )}
@@ -509,7 +535,7 @@ export function InboxDock({ items }: { items: readonly InboxEntry[] }): ReactNod
       {items.map((entry, index) => (
         <Text key={`${entry.id}-${index}`}>
           <Text color={entry.target === 'steer' ? theme.warn : theme.beam} bold>
-            {entry.target === 'steer' ? '⚡ Steer: ' : '⏳ Queue: '}
+            {entry.target === 'steer' ? '» Steer: ' : '◦ Queue: '}
           </Text>
           <Text color={theme.text}>{entry.preview}</Text>
           {index === items.length - 1 && <Text color={theme.dim}>  (/queue clear)</Text>}
@@ -527,7 +553,7 @@ function contextColor(ratio: number): string {
 }
 
 /** Mode badge and status flags on the left, context meter and model/hint on the right. */
-export function Footer({ mode, hint, model, contextUsage, planActive, goal, activeJobs, verbose }: {
+export function Footer({ mode, hint, model, contextUsage, planActive, goal, activeJobs, imageCount = 0, verbose }: {
   mode: string | null
   hint: string | null
   model: string
@@ -535,6 +561,7 @@ export function Footer({ mode, hint, model, contextUsage, planActive, goal, acti
   planActive: boolean
   goal: GoalBanner | null
   activeJobs: number
+  imageCount?: number
   verbose: boolean
 }): ReactNode {
   const ratio = contextUsage === null ? 0 : Math.min(1, contextUsage.used / contextUsage.limit)
@@ -551,6 +578,7 @@ export function Footer({ mode, hint, model, contextUsage, planActive, goal, acti
         {planActive && <Text color={theme.cell} bold>  [PLAN]</Text>}
         {goal !== null && <Text color={theme.beam}>  [GOAL {goal.rounds}/{goal.maxRounds}]</Text>}
         {activeJobs > 0 && <Text color={theme.warn}>  [{activeJobs} {activeJobs === 1 ? 'job' : 'jobs'}]</Text>}
+        {imageCount > 0 && <Text color={theme.cell}>  [{imageCount} {imageCount === 1 ? 'img' : 'imgs'} · /view]</Text>}
         {verbose && <Text color={theme.user}>  [verbose]</Text>}
       </Text>
       <Text>
@@ -613,11 +641,11 @@ export function ModelPicker({ choices, selected, effortIndex, currentProvider, c
 export function ApprovalPrompt({ approval, selected }: { approval: PendingApproval; selected: number }): ReactNode {
   const options = ['Yes, allow once', 'No, and tell the agent what to do instead']
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={theme.warn} paddingX={1}>
+    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={theme.cell} paddingX={1}>
       <Text>
-        <Text color={theme.warn} bold>⚠ Allow </Text>
+        <Text color={theme.cell} bold>{'\u26a0\ufe0e'} Allow </Text>
         <Text bold color={theme.text}>{toolTitle(approval.toolName)}</Text>
-        <Text color={theme.warn} bold>?</Text>
+        <Text color={theme.cell} bold>?</Text>
       </Text>
       {approval.reason !== undefined && <Inline text={approval.reason} color={theme.dim} />}
       <Text> </Text>
@@ -631,21 +659,455 @@ export function ApprovalPrompt({ approval, selected }: { approval: PendingApprov
   )
 }
 
-/** Picker for an earlier conversation in this directory. */
-export function ResumePicker({ choices, selected }: { choices: readonly ResumeChoice[]; selected: number }): ReactNode {
+/** Truncate `text` to at most `maxCells` terminal display columns (CJK-safe). */
+function clipCells(text: string, maxCells: number): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (maxCells <= 1) return flat.slice(0, Math.max(0, maxCells))
+  if (displayWidth(flat) <= maxCells) return flat
+  let out = ''
+  let width = 0
+  for (const ch of flat) {
+    const w = displayWidth(ch)
+    if (width + w > maxCells - 1) break
+    out += ch
+    width += w
+  }
+  return `${out}…`
+}
+
+/** Word/cell-safe wrap of a paragraph into visual lines bounded by `maxCells` (CJK-safe). */
+function wrapCells(text: string, maxCells: number): string[] {
+  const limit = Math.max(12, maxCells)
+  const out: string[] = []
+  for (const rawLine of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (rawLine === '') {
+      out.push('')
+      continue
+    }
+    let current = ''
+    let width = 0
+    for (const ch of rawLine) {
+      const w = displayWidth(ch)
+      if (width + w > limit && current !== '') {
+        out.push(current)
+        current = ch
+        width = w
+      } else {
+        current += ch
+        width += w
+      }
+    }
+    if (current !== '') out.push(current)
+  }
+  return out
+}
+
+/** Format a Unix timestamp into a compact relative age (`now`, `5m`, `3h`, `2d`, `12/03`). */
+function relativeAge(timestamp: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+  if (diffSec < 60) return 'now'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return `${diffHour}h`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay < 14) return `${diffDay}d`
+  const d = new Date(timestamp)
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Compact directory display (`~/Work`, `~`, or last two path segments). */
+function shortDir(cwd: string | null): string {
+  if (cwd === null || cwd === '') return 'web'
+  const t = tildePath(cwd)
+  const parts = t.split('/').filter(Boolean)
+  if (parts.length <= 2) return t
+  return `${parts[0] === '~' ? '~/' : '…/'}${parts.slice(-2).join('/')}`
+}
+
+interface PreviewLine {
+  readonly color: string
+  readonly bold?: boolean
+  readonly text: string
+}
+
+/** Flatten a SessionPreview into wrapped, cell-bounded visual lines for scrolling. */
+function buildPreviewLines(preview: SessionPreview, width: number): PreviewLine[] {
+  const lines: PreviewLine[] = []
+  const bodyWidth = Math.max(14, width - 2)
+  for (const entry of preview.messages) {
+    if (entry.role === 'user') {
+      const wrapped = wrapCells(entry.text, bodyWidth)
+      wrapped.forEach((line, idx) => {
+        lines.push({
+          color: theme.user,
+          bold: idx === 0,
+          text: `${idx === 0 ? '› ' : '  '}${line}`,
+        })
+      })
+      lines.push({ color: theme.dim, text: '' })
+    } else if (entry.role === 'assistant') {
+      const wrapped = wrapCells(entry.text, bodyWidth)
+      wrapped.forEach((line, idx) => {
+        lines.push({
+          color: theme.text,
+          text: `${idx === 0 ? '● ' : '  '}${line}`,
+        })
+      })
+      lines.push({ color: theme.dim, text: '' })
+    } else {
+      lines.push({
+        color: theme.dim,
+        text: clipCells(`  · ${entry.text}`, width),
+      })
+    }
+  }
+  while (lines.length > 0 && lines.at(-1)!.text === '') lines.pop()
+  return lines
+}
+
+/** Interactive split historical session browser with live search and read-only preview. */
+export function SessionBrowser({
+  browser,
+  selected,
+  previewScroll,
+  currentCwd,
+  maxRows = 18,
+  maxCols = 100,
+}: {
+  browser: SessionBrowserState
+  selected: number
+  /** Visual lines scrolled upward from the bottom of the preview pane. */
+  previewScroll: number
+  currentCwd: string
+  maxRows?: number
+  maxCols?: number
+}): ReactNode {
+  const outerHeight = Math.max(10, maxRows)
+  const innerWidth = Math.max(30, maxCols - 4)
+  const split = innerWidth >= 88 && outerHeight >= 12
+  const choices = browser.choices
+  const showNewRow = browser.query === ''
+  const totalRows = choices.length + (showNewRow ? 1 : 0)
+  const safeSelected = totalRows === 0 ? 0 : Math.min(selected, totalRows - 1)
+  const isNewSelected = showNewRow && safeSelected === 0
+  const activeChoice = isNewSelected ? undefined : choices[showNewRow ? safeSelected - 1 : safeSelected]
+  // Reserve rows for border (2), title (1), search (1), divider (1), footer (1).
+  const bodyRows = Math.max(4, outerHeight - 6)
+
+  const leftWidth = split ? Math.max(32, Math.floor(innerWidth * 0.45)) : innerWidth
+  const rightWidth = split ? Math.max(30, innerWidth - leftWidth - 3) : innerWidth
+  const listRows = split ? bodyRows : (outerHeight >= 16 ? Math.max(4, Math.floor(bodyRows * 0.55)) : bodyRows)
+  const narrowPreviewRows = split ? 0 : (outerHeight >= 16 ? Math.max(3, bodyRows - listRows - 1) : 0)
+
+  const showSnippetRow = activeChoice?.snippet !== undefined && activeChoice.snippet !== ''
+  const visibleCount = Math.max(1, listRows - (showSnippetRow ? 1 : 0))
+  const windowStart = Math.max(0, Math.min(safeSelected - Math.floor(visibleCount / 2), Math.max(0, totalRows - visibleCount)))
+  const visibleRowIndices = Array.from({ length: Math.min(visibleCount, Math.max(0, totalRows - windowStart)) }, (_, i) => windowStart + i)
+
+  const previewRows = split ? bodyRows : narrowPreviewRows
+  const preview = browser.preview
+  const previewLines = useMemo(
+    () => (preview !== null && !preview.loading && preview.error === undefined && previewRows > 0
+      ? buildPreviewLines(preview, rightWidth)
+      : []),
+    [preview, rightWidth, previewRows],
+  )
+  const previewBodyRows = Math.max(1, previewRows - 3)
+  const maxScroll = Math.max(0, previewLines.length - previewBodyRows)
+  const clampedScroll = Math.min(previewScroll, maxScroll)
+  const endIdx = Math.max(0, previewLines.length - clampedScroll)
+  const startIdx = Math.max(0, endIdx - previewBodyRows)
+  const shownPreviewLines = previewLines.slice(startIdx, endIdx)
+
+  const renderPreview = (paneWidth: number, paneHeight: number): ReactNode => {
+    if (isNewSelected) {
+      return (
+        <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
+          <Text color={theme.ok} bold wrap="truncate-end">+ New conversation</Text>
+          <Text color={theme.dim} wrap="truncate-end">{clipCells(`${shortDir(currentCwd)} · fresh session`, paneWidth)}</Text>
+          <Text color={theme.border} wrap="truncate-end">{'─'.repeat(Math.min(paneWidth, 120))}</Text>
+          <Text color={theme.text} wrap="truncate-end">{clipCells('Press Enter to clear the screen and open a fresh session.', paneWidth)}</Text>
+          <Text color={theme.dim} wrap="truncate-end">{clipCells('Tip: you can also run /new anytime, or /prev to jump back.', paneWidth)}</Text>
+        </Box>
+      )
+    }
+    if (activeChoice === undefined) {
+      return (
+        <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
+          <Text color={theme.dim}>No session selected.</Text>
+        </Box>
+      )
+    }
+    const headerTitle = clipCells(activeChoice.title, paneWidth)
+    const dirLabel = shortDir(preview?.cwd ?? activeChoice.cwd)
+    const metaText = preview === null || preview.loading
+      ? `${dirLabel} · ${relativeAge(activeChoice.updatedAt)}`
+      : `${dirLabel} · ${preview.turns} ${preview.turns === 1 ? 'turn' : 'turns'} · ${new Date(preview.updatedAt).toLocaleString()}`
+    return (
+      <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
+        <Text color={theme.strong} bold wrap="truncate-end">{headerTitle}</Text>
+        <Text color={theme.dim} wrap="truncate-end">{clipCells(metaText, paneWidth)}</Text>
+        <Text color={theme.border} wrap="truncate-end">{'─'.repeat(Math.min(paneWidth, 120))}</Text>
+        {preview === null || preview.loading
+          ? <Text color={theme.dim}>Loading preview…</Text>
+          : preview.error !== undefined
+            ? <Text color={theme.error} wrap="truncate-end">{clipCells(preview.error, paneWidth)}</Text>
+            : shownPreviewLines.length === 0
+              ? <Text color={theme.dim}>No messages recorded yet.</Text>
+              : shownPreviewLines.map((line, index) => (
+                <Text key={`${startIdx + index}`} color={line.color} bold={line.bold === true} wrap="truncate-end">
+                  {line.text === '' ? ' ' : line.text}
+                </Text>
+              ))}
+      </Box>
+    )
+  }
+
   return (
-    <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={theme.beam} paddingX={1}>
-      <Text bold color={theme.beam}>Resume a conversation</Text>
-      <Text> </Text>
-      {choices.map((choice, index) => (
-        <Text key={choice.id} color={index === selected ? theme.beam : theme.text}>
-          {index === selected ? '❯ ' : '  '}
-          {new Date(choice.createdAt).toLocaleString()}
-          <Text color={theme.dim}>  </Text>
-          {choice.title}
+    <Box
+      marginTop={1}
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={theme.beam}
+      paddingX={1}
+      width={Math.max(34, maxCols)}
+      height={outerHeight}
+      overflowX="hidden"
+      overflowY="hidden"
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text wrap="truncate-end">
+          <Text bold color={theme.beam}>◀ Historical Sessions</Text>
+          <Text color={theme.dim}> ({choices.length})</Text>
+          {browser.loading && <Text color={theme.cell}>  loading…</Text>}
         </Text>
-      ))}
-      <Text color={theme.dim}>↑/↓ select · enter resume · esc cancel</Text>
+        <Text wrap="truncate-end">
+          <Text color={browser.scope === 'all' ? theme.beam : theme.dim} bold={browser.scope === 'all'}>[All]</Text>
+          <Text color={theme.dim}> </Text>
+          <Text color={browser.scope === 'cwd' ? theme.beam : theme.dim} bold={browser.scope === 'cwd'}>[This dir]</Text>
+          <Text color={theme.dim}> (tab)</Text>
+        </Text>
+      </Box>
+      <Box width={innerWidth}>
+        <Text color={theme.cell} bold>⌕ </Text>
+        {browser.query === ''
+          ? (
+            <Text wrap="truncate-end">
+              <Text inverse> </Text>
+              <Text color={theme.dim}>{clipCells('Type to search titles, paths, or message content…', innerWidth - 4)}</Text>
+            </Text>
+          )
+          : (
+            <Text wrap="truncate-end">
+              <Text color={theme.strong}>{clipCells(browser.query, innerWidth - 4)}</Text>
+              <Text inverse> </Text>
+            </Text>
+          )}
+      </Box>
+      <Text color={theme.border} wrap="truncate-end">{'─'.repeat(Math.min(innerWidth, 200))}</Text>
+
+      <Box flexDirection={split ? 'row' : 'column'} height={bodyRows} width={innerWidth} overflowX="hidden" overflowY="hidden">
+        <Box flexDirection="column" width={leftWidth} height={listRows} overflowX="hidden" overflowY="hidden">
+          {!browser.loading && totalRows === 0
+            ? (
+              <Text color={theme.dim} wrap="truncate-end">
+                {browser.query !== ''
+                  ? `No sessions matching "${browser.query}"`
+                  : browser.scope === 'cwd'
+                    ? 'No sessions in this directory. Press Tab for All.'
+                    : 'No historical sessions recorded yet.'}
+              </Text>
+            )
+            : visibleRowIndices.map((index) => {
+              const isSelected = index === safeSelected
+              if (showNewRow && index === 0) {
+                return (
+                  <Box key="__new__" flexDirection="column" width={leftWidth}>
+                    <Text wrap="truncate-end">
+                      <Text color={isSelected ? theme.ok : theme.cell} bold={isSelected}>
+                        {isSelected ? '❯ ' : '  '}+ New conversation
+                      </Text>
+                      <Text color={theme.dim}>  /new · ctrl+n</Text>
+                    </Text>
+                  </Box>
+                )
+              }
+              const choice = choices[showNewRow ? index - 1 : index]!
+              const age = relativeAge(choice.updatedAt)
+              const dirTag = browser.scope === 'all' && choice.cwd !== currentCwd
+                ? ` · ${shortDir(choice.cwd)}`
+                : ''
+              const badge = choice.isCurrent ? ' ✓' : choice.live ? ' ●' : ''
+              const suffix = `${badge} ${age}${dirTag}`
+              const suffixWidth = displayWidth(suffix)
+              const titleBudget = Math.max(8, leftWidth - 2 - suffixWidth - 1)
+              const titleText = clipCells(choice.title, titleBudget)
+              return (
+                <Box key={choice.id} flexDirection="column" width={leftWidth}>
+                  <Text wrap="truncate-end">
+                    <Text color={isSelected ? theme.beam : theme.text} bold={isSelected}>
+                      {isSelected ? '❯ ' : '  '}{titleText}
+                    </Text>
+                    {choice.isCurrent && <Text color={theme.ok}> ✓</Text>}
+                    {!choice.isCurrent && choice.live && <Text color={theme.cell}> ●</Text>}
+                    <Text color={theme.dim}> {age}{dirTag}</Text>
+                  </Text>
+                  {isSelected && choice.snippet !== undefined && choice.snippet !== '' && (
+                    <Text color={theme.cell} wrap="truncate-end">
+                      {'  '}{clipCells(`↳ ${choice.snippet}`, leftWidth - 2)}
+                    </Text>
+                  )}
+                </Box>
+              )
+            })}
+        </Box>
+
+        {split && (
+          <Box flexDirection="column" marginX={1} width={1} height={bodyRows} overflowY="hidden">
+            {Array.from({ length: bodyRows }, (_, idx) => (
+              <Text key={idx} color={theme.border}>│</Text>
+            ))}
+          </Box>
+        )}
+
+        {split && renderPreview(rightWidth, bodyRows)}
+
+        {!split && narrowPreviewRows > 0 && (
+          <Box flexDirection="column" marginTop={1} width={innerWidth} height={narrowPreviewRows} overflowX="hidden" overflowY="hidden">
+            {renderPreview(innerWidth, narrowPreviewRows)}
+          </Box>
+        )}
+      </Box>
+
+      <Text color={theme.dim} wrap="truncate-end">
+        {clipCells(
+          `↑/↓ select · enter switch · tab scope${maxScroll > 0 ? ' · pgup/pgdn scroll preview' : ''} · ctrl+n new · → / esc back`,
+          innerWidth,
+        )}
+      </Text>
+    </Box>
+  )
+}
+
+/** Compute preview canvas dimensions (cols x rows) inside ImageViewer for a given terminal box. */
+export function imageViewerPreviewBounds(maxCols: number, maxRows: number): { readonly cols: number; readonly rows: number } {
+  const outerHeight = Math.max(12, maxRows)
+  const innerWidth = Math.max(34, maxCols - 4)
+  const split = innerWidth >= 80
+  const bodyRows = Math.max(6, outerHeight - 5)
+  const leftWidth = split ? Math.max(26, Math.floor(innerWidth * 0.36)) : innerWidth
+  const rightWidth = split ? Math.max(24, innerWidth - leftWidth - 3) : innerWidth
+  const previewRows = split ? Math.max(4, bodyRows - 3) : Math.max(4, bodyRows - 7)
+  return { cols: Math.max(12, rightWidth - 2), rows: previewRows }
+}
+
+/** Interactive image gallery with TrueColor half-block terminal preview and one-key `omaview` launch. */
+export function ImageViewer({
+  viewer,
+  selected,
+  maxRows = 20,
+  maxCols = 100,
+}: {
+  viewer: ImageViewerState
+  selected: number
+  maxRows?: number
+  maxCols?: number
+}): ReactNode {
+  const outerHeight = Math.max(12, maxRows)
+  const innerWidth = Math.max(34, maxCols - 4)
+  const split = innerWidth >= 80
+  const bodyRows = Math.max(6, outerHeight - 5)
+  const leftWidth = split ? Math.max(26, Math.floor(innerWidth * 0.36)) : innerWidth
+  const rightWidth = split ? Math.max(24, innerWidth - leftWidth - 3) : innerWidth
+  const listRows = split ? bodyRows : Math.min(4, Math.max(2, viewer.images.length))
+  const previewPaneRows = split ? bodyRows : Math.max(4, bodyRows - listRows - 1)
+  const safeSelected = viewer.images.length === 0 ? 0 : Math.min(selected, viewer.images.length - 1)
+  const active = viewer.images[safeSelected]
+  const windowStart = Math.max(0, Math.min(safeSelected - Math.floor(listRows / 2), Math.max(0, viewer.images.length - listRows)))
+  const visibleImages = viewer.images.slice(windowStart, windowStart + listRows)
+
+  const originLabel = (origin: 'user' | 'assistant' | 'tool' | 'staged'): string =>
+    origin === 'user' ? 'You' : origin === 'assistant' ? 'AI' : origin === 'tool' ? 'Tool' : 'Staged'
+
+  const metaLine = active === undefined
+    ? ''
+    : [
+      originLabel(active.origin),
+      active.width !== undefined && active.height !== undefined ? `${active.width}×${active.height}` : undefined,
+      active.source.kind === 'path' ? tildePath(active.source.path) : 'clipboard buffer',
+    ].filter((part): part is string => part !== undefined).join(' · ')
+
+  return (
+    <Box
+      marginTop={1}
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={theme.beam}
+      paddingX={1}
+      width={Math.max(38, maxCols)}
+      height={outerHeight}
+      overflowX="hidden"
+      overflowY="hidden"
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text wrap="truncate-end">
+          <Text color={theme.cell}>📎 </Text>
+          <Text bold color={theme.beam}>Images</Text>
+          <Text color={theme.dim}> ({viewer.images.length})</Text>
+        </Text>
+        <Text color={theme.dim} wrap="truncate-end">TrueColor preview · omaview</Text>
+      </Box>
+      <Text color={theme.border} wrap="truncate-end">{'─'.repeat(Math.min(innerWidth, 200))}</Text>
+
+      <Box flexDirection={split ? 'row' : 'column'} height={bodyRows} width={innerWidth} overflowX="hidden" overflowY="hidden">
+        <Box flexDirection="column" width={leftWidth} height={listRows} overflowX="hidden" overflowY="hidden">
+          {visibleImages.map((img, offset) => {
+            const idx = windowStart + offset
+            const isSelected = idx === safeSelected
+            const tag = ` [${originLabel(img.origin)}]`
+            const prefix = `${isSelected ? '❯ ' : '  '}#${img.index} `
+            const nameBudget = Math.max(8, leftWidth - displayWidth(prefix) - displayWidth(tag) - 1)
+            return (
+              <Text key={img.id} wrap="truncate-end">
+                <Text color={isSelected ? theme.beam : theme.text} bold={isSelected}>
+                  {prefix}{clipCells(img.name, nameBudget)}
+                </Text>
+                <Text color={theme.dim}>{tag}</Text>
+              </Text>
+            )
+          })}
+        </Box>
+
+        {split && (
+          <Box flexDirection="column" marginX={1} width={1} height={bodyRows} overflowY="hidden">
+            {Array.from({ length: bodyRows }, (_, idx) => (
+              <Text key={idx} color={theme.border}>│</Text>
+            ))}
+          </Box>
+        )}
+
+        <Box flexDirection="column" width={rightWidth} height={previewPaneRows} marginTop={split ? 0 : 1} overflowX="hidden" overflowY="hidden">
+          {active !== undefined && (
+            <>
+              <Text color={theme.strong} bold wrap="truncate-end">{clipCells(`#${active.index} ${active.name}`, rightWidth)}</Text>
+              <Text color={theme.dim} wrap="truncate-end">{clipCells(metaLine, rightWidth)}</Text>
+              <Text color={theme.border} wrap="truncate-end">{'─'.repeat(Math.min(rightWidth, 120))}</Text>
+            </>
+          )}
+          {viewer.loading
+            ? <Text color={theme.dim}>Rendering preview…</Text>
+            : viewer.error !== undefined
+              ? <Text color={theme.error} wrap="truncate-end">{clipCells(viewer.error, rightWidth)}</Text>
+              : viewer.rendered !== null
+                ? viewer.rendered.lines.map((line, index) => <Text key={index}>{line}</Text>)
+                : <Text color={theme.dim}>No preview available.</Text>}
+        </Box>
+      </Box>
+
+      <Text color={theme.dim} wrap="truncate-end">
+        {clipCells('↑/↓ select · enter / o open full image in omaview · esc close', innerWidth)}
+      </Text>
     </Box>
   )
 }

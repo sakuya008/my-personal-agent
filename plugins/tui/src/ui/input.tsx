@@ -29,6 +29,8 @@ interface PromptInputProps {
   readonly onClipboardPaste: () => Promise<string | undefined>
   readonly onRemoveLastAttachment: () => boolean
   readonly onClearAttachments: () => void
+  /** Left arrow on an empty box: slide into the historical sessions browser. */
+  readonly onOpenSessions: () => void
   /** Ctrl+C on an empty box: the parent interrupts or exits. */
   readonly onEmptyInterrupt: () => void
 }
@@ -57,6 +59,7 @@ export function PromptInput({
   onClipboardPaste,
   onRemoveLastAttachment,
   onClearAttachments,
+  onOpenSessions,
   onEmptyInterrupt,
 }: PromptInputProps): ReactNode {
   const [value, setValue] = useState('')
@@ -192,7 +195,8 @@ export function PromptInput({
       return
     }
     if (key.leftArrow) {
-      setCursor(Math.max(0, cursor - 1))
+      if (value === '') onOpenSessions()
+      else setCursor(Math.max(0, cursor - 1))
       return
     }
     if (key.rightArrow) {
@@ -239,11 +243,11 @@ export function PromptInput({
   const shown = value === '' ? null : value.split('\n')
   const placeholder = busy
     ? (busyDelivery === 'steer'
-      ? '⚡ Steer next step immediately… (tab switches to queue)'
-      : '⏳ Queue for next turn… (tab switches to steer)')
+      ? '» Steer next step immediately… (tab switches to queue)'
+      : '◦ Queue for next turn… (tab switches to steer)')
     : attachments.length > 0
       ? 'Add a note, or enter to send attachments'
-      : 'Ask anything · / commands · @ files · ctrl+v paste'
+      : 'Ask anything · ← sessions · / commands · @ files · ctrl+v paste'
   const borderColor = !active
     ? theme.border
     : busy
@@ -254,7 +258,7 @@ export function PromptInput({
       <Box borderStyle="round" borderColor={borderColor} paddingX={1} flexDirection="column">
         {busy && value !== '' && (
           <Text color={busyDelivery === 'steer' ? theme.warn : theme.beam}>
-            {busyDelivery === 'steer' ? '⚡ Steer (tab → queue)' : '⏳ Queue (tab → steer)'}
+            {busyDelivery === 'steer' ? '» Steer (tab → queue)' : '◦ Queue (tab → steer)'}
           </Text>
         )}
         {attachments.length > 0 && (

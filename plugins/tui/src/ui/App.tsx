@@ -15,11 +15,13 @@ import {
   DetailPanel,
   Footer,
   Header,
+  ImageViewer,
+  imageViewerPreviewBounds,
   InboxDock,
   ItemView,
   ModelPicker,
   QuestionPrompt,
-  ResumePicker,
+  SessionBrowser,
   Status,
   statusLabel,
   StreamView,
@@ -42,6 +44,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   const { rows: termRows, columns: termCols } = useWindowSize()
   const [choice, setChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
+  const [previewScroll, setPreviewScroll] = useState(0)
   const [hint, setHint] = useState<string | null>(null)
   const exitArmed = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -51,7 +54,55 @@ export function App({ engine, version, background, history, onHistory, onExit }:
   const [custom, setCustom] = useState<string | null>(null)
   const [answers, setAnswers] = useState<AskUserQuestionAnswerItem[]>([])
 
-  useEffect(() => { setChoice(0) }, [state.approval, state.resumeChoices])
+  useEffect(() => { setChoice(0) }, [state.approval])
+  const browserOpen = state.sessionBrowser !== null
+  const browserLoading = state.sessionBrowser?.loading ?? false
+  const browserScope = state.sessionBrowser?.scope ?? 'all'
+  const browserHasNewRow = state.sessionBrowser !== null && state.sessionBrowser.query === ''
+  const browserChoices = state.sessionBrowser?.choices
+  const browserChoiceCount = browserChoices?.length ?? 0
+  useEffect(() => {
+    if (!browserOpen) {
+      setChoice(0)
+      setPreviewScroll(0)
+      return
+    }
+    if (!browserLoading) {
+      setChoice(browserHasNewRow && browserChoiceCount > 0 ? 1 : 0)
+      setPreviewScroll(0)
+    }
+  }, [browserOpen, browserLoading, browserHasNewRow, browserScope])
+  const selectedSessionId = (() => {
+    if (browserChoices === undefined || browserChoices.length === 0) return undefined
+    const total = browserChoices.length + (browserHasNewRow ? 1 : 0)
+    const idx = Math.min(choice, total - 1)
+    if (browserHasNewRow && idx === 0) return undefined
+    return browserChoices[browserHasNewRow ? idx - 1 : idx]?.id
+  })()
+  useEffect(() => {
+    if (selectedSessionId !== undefined) {
+      setPreviewScroll(0)
+      void engine.loadSessionPreview(selectedSessionId)
+    }
+  }, [engine, selectedSessionId])
+  const viewerOpen = state.imageViewer !== null
+  const viewerImages = state.imageViewer?.images
+  const viewerImageCount = viewerImages?.length ?? 0
+  useEffect(() => {
+    if (viewerOpen && viewerImageCount > 0) setChoice(viewerImageCount - 1)
+  }, [viewerOpen, viewerImageCount])
+  const selectedGalleryImageId = viewerImages !== undefined && viewerImages.length > 0
+    ? viewerImages[Math.min(choice, viewerImages.length - 1)]?.id
+    : undefined
+  const dynamicMaxHeightEarly = Math.max(8, termRows - 2)
+  const dynamicMaxWidthEarly = Math.max(20, termCols - 2)
+  const galleryMaxRows = Math.max(12, Math.min(26, dynamicMaxHeightEarly - 7))
+  const galleryBounds = imageViewerPreviewBounds(dynamicMaxWidthEarly, galleryMaxRows)
+  useEffect(() => {
+    if (selectedGalleryImageId !== undefined) {
+      void engine.renderGalleryPreview(selectedGalleryImageId, galleryBounds.cols, galleryBounds.rows)
+    }
+  }, [engine, selectedGalleryImageId, galleryBounds.cols, galleryBounds.rows])
   useEffect(() => {
     const models = state.modelChoices
     if (models === null) return
@@ -99,7 +150,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
     exitArmed.current = setTimeout(() => { exitArmed.current = undefined }, 1500)
   }
 
-  const picking = state.approval !== null || state.resumeChoices !== null || state.modelChoices !== null || state.question !== null
+  const picking = state.approval !== null || state.sessionBrowser !== null || state.imageViewer !== null || state.modelChoices !== null || state.question !== null
   // Keep dynamic Ink regions strictly below the terminal height so overflowing frames never stamp
   // duplicate copies of top lines into terminal scrollback on every streaming redraw.
   const workRows = (state.goal !== null ? 1 : 0)
@@ -192,12 +243,83 @@ export function App({ engine, version, background, history, onHistory, onExit }:
       }
       return
     }
-    if (state.resumeChoices !== null) {
-      const choices = state.resumeChoices
-      if (key.upArrow) setChoice(value => (value + choices.length - 1) % choices.length)
-      else if (key.downArrow) setChoice(value => (value + 1) % choices.length)
-      else if (key.return) void engine.pickResume(choices[choice]?.id).catch((error: unknown) => { engine.reportError(error) })
-      else if (key.escape || (key.ctrl && input === 'c')) void engine.pickResume(undefined)
+    if (state.imageViewer !== null) {
+      const images = state.imageViewer.images
+      const safeSelected = images.length === 0 ? 0 : Math.min(choice, images.length - 1)
+      if (key.upArrow && images.length > 0) {
+        setChoice((safeSelected + images.length - 1) % images.length)
+      } else if (key.downArrow && images.length > 0) {
+        setChoice((safeSelected + 1) % images.length)
+      } else if (key.return && images[safeSelected] !== undefined) {
+        engine.openImageInViewer(images[safeSelected]!)
+        engine.closeImageViewer()
+      } else if (input.toLowerCase() === 'o' && images[safeSelected] !== undefined) {
+        engine.openImageInViewer(images[safeSelected]!)
+      } else if (key.escape || (key.ctrl && input === 'c')) {
+        engine.closeImageViewer()
+      }
+      return
+    }
+    if (state.sessionBrowser !== null) {
+      const browser = state.sessionBrowser
+      const choices = browser.choices
+      const showNewRow = browser.query === ''
+      const totalRows = choices.length + (showNewRow ? 1 : 0)
+      const safeSelected = totalRows === 0 ? 0 : Math.min(choice, totalRows - 1)
+      if (key.rightArrow && browser.query === '') {
+        engine.closeSessionBrowser()
+      } else if (key.escape) {
+        if (browser.query !== '') {
+          engine.setSessionBrowserQuery('')
+          setChoice(choices.length > 0 ? 1 : 0)
+          setPreviewScroll(0)
+        } else {
+          engine.closeSessionBrowser()
+        }
+      } else if (key.ctrl && input === 'c') {
+        engine.closeSessionBrowser()
+      } else if (key.ctrl && input === 'n') {
+        engine.closeSessionBrowser()
+        void engine.newSession().catch((error: unknown) => { engine.reportError(error) })
+      } else if (key.ctrl && input === 'u') {
+        if (browser.query !== '') {
+          engine.setSessionBrowserQuery('')
+          setChoice(choices.length > 0 ? 1 : 0)
+          setPreviewScroll(0)
+        }
+      } else if (key.tab) {
+        engine.toggleSessionBrowserScope()
+        setChoice(showNewRow ? 1 : 0)
+        setPreviewScroll(0)
+      } else if (key.pageUp || (key.upArrow && (key.shift || key.meta))) {
+        setPreviewScroll(value => value + 6)
+      } else if (key.pageDown || (key.downArrow && (key.shift || key.meta))) {
+        setPreviewScroll(value => Math.max(0, value - 6))
+      } else if (key.upArrow && totalRows > 0) {
+        setChoice((safeSelected + totalRows - 1) % totalRows)
+        setPreviewScroll(0)
+      } else if (key.downArrow && totalRows > 0) {
+        setChoice((safeSelected + 1) % totalRows)
+        setPreviewScroll(0)
+      } else if (key.return && totalRows > 0) {
+        if (showNewRow && safeSelected === 0) {
+          engine.closeSessionBrowser()
+          void engine.newSession().catch((error: unknown) => { engine.reportError(error) })
+        } else {
+          const picked = choices[showNewRow ? safeSelected - 1 : safeSelected]
+          void engine.pickResume(picked?.id).catch((error: unknown) => { engine.reportError(error) })
+        }
+      } else if (key.backspace || key.delete) {
+        if (browser.query.length > 0) {
+          engine.setSessionBrowserQuery(browser.query.slice(0, -1))
+          setChoice(0)
+          setPreviewScroll(0)
+        }
+      } else if (!key.ctrl && !key.meta && input !== '') {
+        engine.setSessionBrowserQuery(browser.query + input.replace(/\r\n?/g, ' '))
+        setChoice(0)
+        setPreviewScroll(0)
+      }
       return
     }
     if (key.escape && state.busy) engine.cancel()
@@ -205,7 +327,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
 
   return (
     <Box flexDirection="column">
-      <Static items={[...state.done]}>
+      <Static key={state.viewEpoch} items={[...state.done]}>
         {item => item.kind === 'header'
           ? (
             <Header
@@ -243,7 +365,24 @@ export function App({ engine, version, background, history, onHistory, onExit }:
         />
       )}
       {state.approval !== null && <ApprovalPrompt approval={state.approval} selected={choice} />}
-      {state.resumeChoices !== null && <ResumePicker choices={state.resumeChoices} selected={choice} />}
+      {state.sessionBrowser !== null && (
+        <SessionBrowser
+          browser={state.sessionBrowser}
+          selected={choice}
+          previewScroll={previewScroll}
+          currentCwd={state.cwd}
+          maxRows={Math.max(10, Math.min(24, dynamicMaxHeight - 7))}
+          maxCols={dynamicMaxWidth}
+        />
+      )}
+      {state.imageViewer !== null && (
+        <ImageViewer
+          viewer={state.imageViewer}
+          selected={choice}
+          maxRows={galleryMaxRows}
+          maxCols={dynamicMaxWidth}
+        />
+      )}
       {state.modelChoices !== null && (
         <ModelPicker
           choices={state.modelChoices}
@@ -299,6 +438,9 @@ export function App({ engine, version, background, history, onHistory, onExit }:
             return removed
           }}
           onClearAttachments={() => { engine.clearAttachments() }}
+          onOpenSessions={() => {
+            void engine.openSessionBrowser('all').catch((error: unknown) => { engine.reportError(error) })
+          }}
           onEmptyInterrupt={() => {
             if (state.busy) engine.cancel()
             else requestExit()
@@ -312,6 +454,7 @@ export function App({ engine, version, background, history, onHistory, onExit }:
           planActive={state.planActive}
           goal={state.goal}
           activeJobs={state.jobs.length}
+          imageCount={state.images.length + state.pendingAttachments.filter(item => item.kind === 'image').length}
           verbose={state.verbose}
         />
       </Box>

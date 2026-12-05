@@ -147,7 +147,8 @@ export function apply(ctx: Context): void {
   }
 
   const restoreConsole = redirectConsole(join(home, 'logs', 'tui.log'))
-  const engine = new TuiEngine(ctx, process.cwd(), join(home, 'tui-commands.json'))
+  const bg = terminalBackground()
+  const engine = new TuiEngine(ctx, process.cwd(), join(home, 'tui-commands.json'), bg)
   let exiting = false
   const quit = (): void => {
     if (exiting) return
@@ -163,14 +164,19 @@ export function apply(ctx: Context): void {
     createElement(App, {
       engine,
       version: pluginVersion(),
-      background: terminalBackground(),
+      background: bg,
       history,
       onHistory: remember,
       onExit: quit,
     }),
     { exitOnCtrlC: false, patchConsole: false, incrementalRendering: true, maxFps: 60 },
   )
+  engine.setScreenClearer(() => {
+    instance.clear()
+    process.stdout.write('\x1b[2J\x1b[3J\x1b[H')
+  })
   ctx.effect(() => () => {
+    engine.setScreenClearer(undefined)
     instance.unmount()
     engine.dispose()
     restoreConsole()
