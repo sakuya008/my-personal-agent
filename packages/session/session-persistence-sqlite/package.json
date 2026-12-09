@@ -55,7 +55,7 @@
     "zod": "4.6.6",
     "@deepseek-ai/node-addon-system": "workspace:~",
     "p-limit": "7.3.3",
-    "koffi": "3.1.1",
+    "koffi": "3.3.7",
     "@deepseek-ai/dsh-util-values": "workspace:*"
   }
 }
