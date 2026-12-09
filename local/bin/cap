@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Captura: run this checkout's CLI from source against its own data directory.
+# Linked as ~/.local/bin/cap (default terminal command) and used by my-personal-agent.service.
+set -euo pipefail
+
+repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+
+# Prefer the mise Node build matching the checkout's native addons, then fall back cleanly.
+resolve_node() {
+  local preferred="$HOME/.local/share/mise/installs/node/26.14.0/bin/node"
+  if [ -x "$preferred" ]; then
+    printf '%s\n' "$preferred"
+    return 0
+  fi
+  local mise_dir="$HOME/.local/share/mise/installs/node"
+  if [ -d "$mise_dir" ]; then
+    local latest
+    latest="$(find "$mise_dir" -maxdepth 3 -path '*/bin/node' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$latest" ]; then
+      printf '%s\n' "$latest"
+      return 0
+    fi
+  fi
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+  echo "cap: Node.js (>=24.22.3) is required on PATH." >&2
+  exit 1
+}
+
+node="$(resolve_node)"
+
+export DSH_HOME="${DSH_HOME:-$HOME/.personal-agent}"
+export DSH_TELEMETRY_DISABLED=1
+# tsx reads tsconfig from the working directory; workspace imports need the repository's paths.
+export TSX_TSCONFIG_PATH="$repo/tsconfig.json"
+
+# Consume TUI subagent toggles (`--subagents` / `--no-subagents`) only before `--` and only when
+# launching the TUI (bare invocation, `tui`, or `--profile tui`), so scripted subcommands keep args intact.
+is_tui_invocation() {
+  if [ "$#" -eq 0 ]; then return 0; fi
+  case "$1" in
+    tui|-c|--continue|-r|--resume|-h|--help|--subagents|--no-subagents) return 0 ;;
+    --profile) [[ "${2:-}" == "tui" ]] && return 0 ;;
+    --profile=tui) return 0 ;;
+  esac
+  return 1
+}
+
+if is_tui_invocation "$@"; then
+  args=()
+  stop_parsing=0
+  for arg in "$@"; do
+    if [ "$stop_parsing" -eq 0 ]; then
+      case "$arg" in
+        --) stop_parsing=1; args+=("$arg") ;;
+        --subagents) export CAP_SUBAGENTS=1 ;;
+        --no-subagents) export CAP_SUBAGENTS=0 ;;
+        *) args+=("$arg") ;;
+      esac
+    else
+      args+=("$arg")
+    fi
+  done
+  set -- "${args[@]}"
+fi
+
+# Bare `cap` (or TUI resume/help flags) opens the terminal UI (the tui profile with my-personal-agent-tui).
+if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" || "$1" == "-h" || "$1" == "--help" ]]; then
+  set -- tui "$@"
+fi
+
+# When launching TUI directly from $HOME, enter the unified default workspace (matching the Web
+# service's ~/Work) so per-task subfolders don't clutter ~. Launching from any other directory
+# preserves that project's working directory.
+if [[ "${1:-}" == "tui" ]] || [[ "${1:-}" == "--profile" && "${2:-}" == "tui" ]] || [[ "${1:-}" == "--profile=tui" ]]; then
+  default_tui_dir="${CAP_TUI_DEFAULT_DIR:-$HOME/Work}"
+  home_real="$(cd "$HOME" && pwd -P)"
+  if [[ "$(pwd -P)" == "$home_real" ]]; then
+    mkdir -p "$default_tui_dir"
+    cd "$default_tui_dir"
+  fi
+fi
+
+exec "$node" --import "file://$repo/node_modules/tsx/dist/esm/index.mjs" "$repo/apps/cli/src/bin.ts" "$@"

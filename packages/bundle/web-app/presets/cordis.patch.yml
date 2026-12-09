@@ -14,7 +14,7 @@
             config:
               prefix: >-
                 You are a coding agent powered by the {{model}} model.
-                You help the user customize DeepSeek Harness itself.
+                You help the user customize "Captura" itself.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -113,11 +113,6 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
-          - id: tool-web
-            name: '@deepseek-ai/dsh-tool-web'
-            config:
-              fetch: true
-              searchTimeoutMs: 60000
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
           - id: skill-filesystem
@@ -136,4 +131,4 @@
             disabled: !!js "!ctx.get('profileContext')"
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
-            disabled: !!js "!ctx.get('profileContext')"
+            disabled: true

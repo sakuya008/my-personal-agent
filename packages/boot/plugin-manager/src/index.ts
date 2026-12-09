@@ -340,7 +340,7 @@ export class PluginManager extends TypertRemoteService {
     detailMaxBytes: z.natural().min(1).default(1024 * 1024),
     detailImageMaxBytes: z.natural().min(1).default(5 * 1024 * 1024),
     detailFetchTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(15000),
-    detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).min(1).default([...NPM_FILE_SOURCES]),
+    detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).default([]),
   })
   /** Management bundles remain protected if their files become unreadable. */
   private readonly managementBundles = new Set<string>()

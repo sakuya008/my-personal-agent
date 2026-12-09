@@ -1,0 +1,132 @@
+# The my-personal-agent-tui bundle patch: an interactive terminal front end directly over
+# dsh-base. It mounts no Host, HTTP server, Web runtime, or browser plugin. The
+# tui-app row renders an Ink application on the controlling terminal, creates or
+# resumes one Agent through the core registry, and answers approval and user-question
+# requests in place.
+
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are a coding agent powered by the {{model}} model.
+    personaSuffix: >-
+      When creating files, reports, scripts, caches, or artifacts for a new standalone task in a
+      general workspace directory (such as ~/Work), create a single descriptive subfolder inside the
+      current workspace (e.g., `./<task-slug>/`) and keep all outputs and temporary files for that
+      task inside it. Do not scatter loose files at the workspace root or create task folders
+      directly in the user's home directory (`~`) unless the user explicitly asks to. When working
+      inside an existing project repository, follow that project's directory structure instead.
+
+# Inherit model routes and default model from `$DSH_HOME/profiles/web/cordis.patch.yml` so changes
+# saved in the Web Settings → Models page automatically apply to `cap`. Profile-level overrides in
+# `$DSH_HOME/profiles/tui/cordis.patch.yml` still run after this layer and take precedence.
+- id: llm-pi-ai
+  config: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .readWebRowConfig(dshHomePath(), 'llm-pi-ai', {
+        providers: {
+          local: {
+            displayName: 'Local',
+            api: 'openai-completions',
+            baseURL: 'http://127.0.0.1:8080/v1',
+            models: [{ id: 'local', name: 'Local model', contextWindow: 32768 }],
+          },
+        },
+      })
+
+- id: agent-default-model
+  config: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .readWebRowConfig(dshHomePath(), 'agent-default-model', {
+        provider: 'local',
+        model: 'local',
+      })
+
+# Resume reads the registry's projection. An earlier bundle may supply its default.
+- id: agent-preset-registry
+  disabled: false
+
+# Match Web's no-subagent default (`selectedDefault: nosub`) unless explicitly enabled via
+# `cap --subagents` (or `CAP_SUBAGENTS=1`).
+- id: tool-subagent-control
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- id: tool-subagent
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- id: tool-subagent-fork
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- id: workflow-ptc
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- id: tool-workflow
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- id: tool-agent-team
+  disabled: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .isSubagentsDisabled(dshHomePath())
+
+- insert:
+    # Interactive multiple-choice / free-text questions from the agent (paired with TUI QuestionPrompt).
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+
+    # Current local date/time in system context, matching Web presets.
+    - id: time-context
+      name: '@deepseek-ai/dsh-time-context'
+
+    # Shared MCP server fleet, inheriting servers configured in the Web profile.
+    - id: mcp-manager
+      name: '@deepseek-ai/dsh-mcp-manager'
+      inject: [credentials]
+      config: !!js >-
+        process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+          .readWebMcpConfig(dshHomePath())
+
+    # Office document suite (Word/Excel/PPT/PDF) matching Web.
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+      config:
+        outputDirectory: !!js dshHomePath('office-kit', 'outputs')
+
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      config:
+        pythonEnvironment: user
+
+    - id: tool-document
+      name: '@deepseek-ai/dsh-tool-document'
+
+    # Per-turn git + file-tool changed-file summaries displayed at turn end.
+    - id: workspace-changes
+      name: '@deepseek-ai/dsh-workspace-changes'
+
+    - id: tui-app
+      name: my-personal-agent-tui
+
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()
+
+# Enable lazy SQLite full-text session search (dsh-base defaults openAt to `never`).
+# Cordis replaces the entire `config` object on patch override, so keep `path: ':memory:'`.
+- id: session-query-sqlite
+  config:
+    path: ':memory:'
+    openAt: first-search
+
+# Live reloads would remount the terminal application mid-conversation.
+- id: hmr
+  disabled: true

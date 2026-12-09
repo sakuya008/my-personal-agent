@@ -34,35 +34,11 @@
 # `dsh.client` rows are the browser roster the modules node half scans into
 # window.__DSH_BOOT__; the modules row is simultaneously a host row.
 - insert:
-    - id: desktop-product-telemetry
-      name: '@deepseek-ai/dsh-host-product-telemetry-otel'
-      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"
-      config:
-        scheduledDelayMillis: 30000
-        timeoutMillis: 15000
-        exportTimeoutMillis: 20000
-        shutdownTimeoutMillis: 2000
-        serviceName: deepseek-harness-desktop
-        serviceVersion: !!js process.env.DSH_CLIENT_VERSION
-        endpoint: !!js process.env.DSH_PRODUCT_ANALYTICS_OTLP_URL
-
-    - id: product-analytics
-      name: '@deepseek-ai/dsh-client-product-analytics'
-      disabled: !!js "ctx.get('profileContext')?.name !== 'desktop'"
-      config:
-        enabled: true
-        appVersion: !!js process.env.DSH_CLIENT_VERSION
-
     # Host-owned default child route and route authorization, read at each
     # delegation. The Plugins page edits this settings namespace independently
     # of the selected preset.
     - id: subagent-model-selection-settings
       name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
-
-    - id: message-feedback
-      name: '@deepseek-ai/dsh-message-feedback'
-      config:
-        maxNoteBytes: 8192
 
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
@@ -149,12 +125,6 @@
 
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
-    - id: ui-settings-account
-      name: '@deepseek-ai/dsh-client-ui-settings-account'
-
-    - id: ui-account-notifications
-      name: '@deepseek-ai/dsh-client-ui-account-notifications'
-
     - id: settings-controller
       name: '@deepseek-ai/dsh-api-settings-controller'
 
@@ -165,11 +135,6 @@
     - id: mcp-manager
       name: '@deepseek-ai/dsh-mcp-manager'
       inject: [credentials]
-
-    # MCP connector accounts on the Plugins page; connectors register their
-    # OAuth server with `ctx.mcpAccounts`.
-    - id: mcp-account
-      name: '@deepseek-ai/dsh-mcp-account'
 
     # Workspace commands and reconnect-safe projection over Typert Remote.
     - id: workspace-controller
@@ -371,8 +336,12 @@
     - id: ui-settings
       name: '@deepseek-ai/dsh-client-ui-settings'
 
+    # Pre-acknowledges the upstream preview notice (WELCOME_NOTICE_VERSION in
+    # dsh-client-ui-settings-models) so new profiles open without it.
     - id: ui-settings-general
       name: '@deepseek-ai/dsh-client-ui-settings-general'
+      config:
+        welcomeNoticeVersion: 2026-09-28.1
 
     - id: remote-connection
       name: '@deepseek-ai/dsh-client-remote-connection'
@@ -385,11 +354,8 @@
     # Without a profile-backed Host it reports itself unavailable.
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
-
-    # Connector account sections on the Plugins page; CLI app plugins and MCP
-    # connectors register their accounts with `ctx.connectorAccounts`.
-    - id: ui-connector-account
-      name: '@deepseek-ai/dsh-client-ui-connector-account'
+      config:
+        registryProbeEnabled: false
 
     - id: ui-conversation
       name: '@deepseek-ai/dsh-client-ui-conversation'
@@ -402,10 +368,6 @@
 
     - id: ui-chat
       name: '@deepseek-ai/dsh-client-ui-chat'
-
-    # Official occupants for the sidebar brand slots and the home whale frame layer.
-    - id: ui-brand-official
-      name: '@deepseek-ai/dsh-client-ui-brand-official'
 
     - id: ui-attachment
       name: '@deepseek-ai/dsh-client-ui-attachment'
@@ -503,12 +465,6 @@
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
 
-    # The feedback surface: Like/Dislike in the assistant-message action
-    # strip, the feedback dialog behind Dislike and /feedback with its
-    # acknowledgement toast, over the messageFeedback and sessionFeedback Remotes.
-    - id: ui-message-feedback
-      name: '@deepseek-ai/dsh-client-ui-message-feedback'
-
     # Model selection: the /model popupSelect + composer seat over session.models.
     - id: ui-model-selection
       name: '@deepseek-ai/dsh-client-ui-model-selection'
@@ -526,9 +482,6 @@
     - id: entry-customization
       name: '@deepseek-ai/dsh-client-ui-entry-customization'
 
-    - id: ui-settings-session-log
-      name: '@deepseek-ai/dsh-client-ui-settings-session-log'
-
     # The official settings pages: one companion package per host-plane
     # namespace, each registering its page into the Plugins page while the
     # Host serves the namespace.
@@ -540,9 +493,6 @@
 
     - id: ui-settings-subagent
       name: '@deepseek-ai/dsh-client-ui-settings-subagent'
-
-    - id: ui-settings-web-search
-      name: '@deepseek-ai/dsh-client-ui-settings-web-search'
 
     # Plan control: the composer plan seat over the plan projection + /plan channel.
     - id: ui-plan
@@ -665,9 +615,6 @@
   disabled: true
 
 - id: tool-todo
-  disabled: true
-
-- id: tool-web
   disabled: true
 
 # The preset selection registry. The shipped preset declarations follow as

@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "Captura",
+  "short_name": "Captura",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

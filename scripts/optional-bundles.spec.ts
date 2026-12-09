@@ -172,9 +172,9 @@ describe('optional bundles', () => {
     }
   })
 
-  it('offers the forge panel and model worktree tool together over one worktree service', () => {
+  it('keeps the forge bundle unoffered while its panel and model worktree tool compose over one worktree service', () => {
     const name = '@deepseek-ai/dsh-experimental-forge-bundle'
-    expect(OPTIONAL_BUNDLES).toContain(name)
+    expect(OPTIONAL_BUNDLES).not.toContain(name)
     for (const template of Object.values(PROFILE_TEMPLATES)) expect(template.bundles).not.toContain(name)
     const rows = flattenRows(composeEntries([...shipped, bundle(name).patches]))
     for (const moduleName of [

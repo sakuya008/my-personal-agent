@@ -1,0 +1,5 @@
+{
+  "tooltip.checking": "Captura",
+  "tooltip.running": "Captura · running\nLeft click: open · Right click: browser tab · Middle click: restart service",
+  "tooltip.stopped": "Captura · service not running\nClick to start and open"
+}

@@ -1,0 +1,125 @@
+# 隐私基线：home 级 patch，复制到 $DSH_HOME/cordis.patch.yml（本 fork 默认 ~/.personal-agent/cordis.patch.yml）。
+#
+# home 层在每个 profile（web、headless、sdk、acp……）自己的 cordis.patch.yml 之后应用，
+# 因此这里禁用的行在所有 profile 中都不会加载，Web 设置页也无法把它们重新打开。
+# `disabled: true` 表示该插件根本不被导入，比把 `enabled` 设为 false 更彻底。
+#
+# 本文件只关闭会把数据发出本机的插件；会话、附件、设置、凭据仍按上游默认保存在 $DSH_HOME 下。
+# 模型路由（例如远程台式机上的 OpenAI 兼容服务）放在各 profile 自己的 cordis.patch.yml 中，不在本文件里。
+#
+# 说明与验证方法见 local/README.md。
+
+# ── 1. 遥测与数据上传 ──────────────────────────────────────────────────────────
+
+# 随 DeepSeek 官方 API 请求附带完整会话日志（dsh_session_log 字段）。上游默认开启。
+- id: session-log-deepseek
+  disabled: true
+
+# 随 DeepSeek 官方 API 请求附带已加载插件包清单（dsh_plugin_packages 字段）。
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+# 反馈（点赞/点踩/备注//feedback）触发的完整会话 OTel 上传，目标 dsh-otel-collector.deepseeksvc.com。
+- id: session-telemetry-otel
+  disabled: true
+
+- id: command-feedback
+  disabled: true
+
+- id: message-feedback
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
+# OTel 导出器本身；上面两条遥测都经由它发送。
+- id: otel
+  disabled: true
+
+# 桌面端产品使用事件的 OTel 上报（Host 侧）。
+- id: desktop-product-telemetry
+  disabled: true
+
+# 桌面端产品交互分析（Client 侧，经由上面的 OTel 导出器上报）。
+- id: product-analytics
+  disabled: true
+
+# DeepSeek 请求的线上扩展字段，包括匿名安装 ID 请求头。
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+# ── 2. DeepSeek 云端账号与官方模型 ─────────────────────────────────────────────
+
+# DeepSeek 账号服务；登录后会轮询 harness.deepseek.com 的账号通知。
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: cli-account
+  disabled: true
+
+- id: mcp-account
+  disabled: true
+
+# DeepSeek 官方模型路由（API Key 与账号两种方式）。对话只发往你自己配置的 pi-ai 路由。
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+# 上述服务对应的 Web 界面：账号通知、账号设置、连接器账号、会话日志上传开关。
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-connector-account
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+# ── 3. 联网搜索与网页抓取 ─────────────────────────────────────────────────────
+
+# web_search 走 DeepSeek 云端；web_fetch 不限制目标地址。基础版整体移除，模型无法主动访问外网。
+- id: web
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+- id: web-fetch-http
+  disabled: true
+
+- id: tool-web
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
+# ── 4. 自动下载 ─────────────────────────────────────────────────────────────
+
+# 连接器注册时从 GitHub 下载厂商技能归档（codeload.github.com）。
+- id: upstream-skills
+  disabled: true
+
+# Web 插件管理弹窗打开时向 registry.npmjs.org / registry.npmmirror.com 发起的测速探测。
+- id: ui-plugin-manager
+  config:
+    registryProbeEnabled: false
+
+# 禁止从未安装插件的 CDN（jsDelivr/unpkg/npmmirror）拉取详情文件。
+- id: plugin-manager
+  config:
+    detailNpmFileSources: []
+
+# 禁止模型主动检索外部插件市场。
+- id: tool-plugin-market
+  disabled: true
