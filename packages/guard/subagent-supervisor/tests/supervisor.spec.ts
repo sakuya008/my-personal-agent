@@ -284,3 +284,21 @@ describe('formatDuration', () => {
     expect(formatDuration(ms)).toBe(text)
   })
 })
+
+describe('defaults', () => {
+  it('match the bundle patch and the tuned thresholds', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    expect(SUPERVISOR_DEFAULTS).toMatchObject({ childCheckIntervalMs: 600_000, maxChildStepsWarn: 60, minOutputChars: 30 })
+    for (const [field, value] of Object.entries(SUPERVISOR_DEFAULTS)) expect(patch).toContain(`${field}: ${String(value)}`)
+  })
+
+  it('flags a one-word reply but not a short summary at the default threshold', () => {
+    const { core } = fixture()
+    start(core)
+    const run = core.childEnded('run-1', 'lead')
+    if (run === undefined) throw new Error('run missing')
+    expect(core.reviewReminder(run, 'completed', 'Done.')?.text).toContain('its final reply is only 5 characters')
+    expect(core.reviewReminder(run, 'completed', 'Wrote report.md with 12 sections and 40 cited sources.')?.text).not.toContain('Warning signs')
+  })
+})

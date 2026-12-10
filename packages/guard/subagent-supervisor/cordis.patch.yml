@@ -9,9 +9,9 @@
         maxNudgesPerChild: 1
         maxBoardDenials: 3
         watchdog: true
-        childCheckIntervalMs: 120000
-        maxChildStepsWarn: 80
+        childCheckIntervalMs: 600000
+        maxChildStepsWarn: 60
         maxChildCompactionsWarn: 1
         maxWatchdogAlertsPerChild: 3
         enableReviewReminder: true
-        minOutputChars: 200
+        minOutputChars: 30

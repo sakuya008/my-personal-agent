@@ -36,12 +36,12 @@ Every field except `idleTools` is volatile: edits on the bundle page, or in the 
     maxNudgesPerChild: 1          # without a task board: refusals per running child
     maxBoardDenials: 3            # with a task board: consecutive refusals
     watchdog: true
-    childCheckIntervalMs: 120000  # 0 turns time-based check-ins off
-    maxChildStepsWarn: 80         # 0 turns the step check-in off
+    childCheckIntervalMs: 600000  # 0 turns time-based check-ins off
+    maxChildStepsWarn: 60         # 0 turns the step check-in off
     maxChildCompactionsWarn: 1    # 0 turns the compaction check-in off
     maxWatchdogAlertsPerChild: 3
     enableReviewReminder: true
-    minOutputChars: 200           # 0 turns the short-reply flag off
+    minOutputChars: 30            # 0 turns the short-reply flag off
     idleTools: [wait_agent, list_agents, send_message, list_subagent_models, team_task_list, team_task_get, todo_write]
 ```
 

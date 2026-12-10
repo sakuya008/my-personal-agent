@@ -54,12 +54,12 @@ export const SUPERVISOR_DEFAULTS: SupervisorSettings = {
   maxNudgesPerChild: 1,
   maxBoardDenials: 3,
   watchdog: true,
-  childCheckIntervalMs: 120_000,
-  maxChildStepsWarn: 80,
+  childCheckIntervalMs: 600_000,
+  maxChildStepsWarn: 60,
   maxChildCompactionsWarn: 1,
   maxWatchdogAlertsPerChild: 3,
   enableReviewReminder: true,
-  minOutputChars: 200,
+  minOutputChars: 30,
 }
 
 /** Tools whose calls do not count as the parent doing work of its own. */
