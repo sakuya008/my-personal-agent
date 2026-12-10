@@ -1682,7 +1682,7 @@ interface PreviewLine {
 }
 
 /** Flatten a SessionPreview into wrapped, cell-bounded visual lines for scrolling. */
-function buildPreviewLines(preview: SessionPreview, width: number): PreviewLine[] {
+export function buildPreviewLines(preview: SessionPreview, width: number): PreviewLine[] {
   const lines: PreviewLine[] = []
   const bodyWidth = Math.max(14, width - 2)
   for (const entry of preview.messages) {
@@ -2155,12 +2155,58 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
   )
 }
 
+/** Focus target inside the `/agents` split panel (`list` picks subagents, `content` scrolls transcript). */
+export type SubagentPanelFocus = 'list' | 'content'
+
+/** Shared geometry for `SubagentPanel` so `App` scroll clamping matches rendered pane dimensions exactly. */
+export function subagentPanelLayout(maxRows: number, maxCols: number): {
+  readonly outerHeight: number
+  readonly outerWidth: number
+  readonly innerWidth: number
+  readonly split: boolean
+  readonly bodyRows: number
+  readonly leftWidth: number
+  readonly rightWidth: number
+  readonly listRows: number
+  readonly listItemRows: number
+  readonly previewRows: number
+  readonly previewBodyRows: number
+} {
+  const outerHeight = Math.max(10, maxRows)
+  const outerWidth = Math.max(24, maxCols)
+  const innerWidth = Math.max(20, outerWidth - 4)
+  const split = innerWidth >= 88 && outerHeight >= 12
+  // Reserve border (2), title (1), divider (1), footer (1) = 5 rows.
+  const bodyRows = Math.max(4, outerHeight - 5)
+  const leftWidth = split ? Math.max(34, Math.floor(innerWidth * 0.46)) : innerWidth
+  const rightWidth = split ? Math.max(30, innerWidth - leftWidth - 3) : innerWidth
+  const listRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(4, Math.floor(bodyRows * 0.45)) : bodyRows)
+  const previewRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(3, bodyRows - listRows - 1) : 0)
+  // Reserve 1 header row in the list pane when both panes are visible so focus state is explicit.
+  const listItemRows = previewRows > 0 ? Math.max(2, listRows - 1) : listRows
+  const previewBodyRows = previewRows > 0 ? Math.max(1, previewRows - 3) : 0
+  return {
+    outerHeight,
+    outerWidth,
+    innerWidth,
+    split,
+    bodyRows,
+    leftWidth,
+    rightWidth,
+    listRows,
+    listItemRows,
+    previewRows,
+    previewBodyRows,
+  }
+}
+
 /** Interactive `/agents` subagent inspector & interrupt panel. */
 export function SubagentPanel({
   subagents,
   subagentLimit,
   panel,
   selected,
+  focus = 'list',
   previewScroll,
   mainModel = '',
   maxRows = 20,
@@ -2170,6 +2216,7 @@ export function SubagentPanel({
   subagentLimit: number | null
   panel: SubagentPanelState
   selected: number
+  focus?: SubagentPanelFocus
   previewScroll: number
   mainModel?: string
   maxRows?: number
@@ -2185,22 +2232,27 @@ export function SubagentPanel({
     return () => { clearInterval(timer) }
   }, [runningCount])
 
-  const outerHeight = Math.max(10, maxRows)
-  const outerWidth = Math.max(24, maxCols)
-  const innerWidth = Math.max(20, outerWidth - 4)
-  const split = innerWidth >= 88 && outerHeight >= 12
+  const layout = subagentPanelLayout(maxRows, maxCols)
+  const {
+    outerHeight,
+    outerWidth,
+    innerWidth,
+    split,
+    bodyRows,
+    leftWidth,
+    rightWidth,
+    listRows,
+    listItemRows,
+    previewRows,
+    previewBodyRows,
+  } = layout
   const safeSelected = ordered.length === 0 ? 0 : Math.min(selected, ordered.length - 1)
   const active = ordered[safeSelected]
-
-  // Reserve border (2), title (1), divider (1), footer (1) = 5 rows.
-  const bodyRows = Math.max(4, outerHeight - 5)
-  const leftWidth = split ? Math.max(34, Math.floor(innerWidth * 0.46)) : innerWidth
-  const rightWidth = split ? Math.max(30, innerWidth - leftWidth - 3) : innerWidth
-  const listRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(4, Math.floor(bodyRows * 0.45)) : bodyRows)
-  const previewRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(3, bodyRows - listRows - 1) : 0)
+  const canFocusContent = previewRows > 0 && active !== undefined
+  const effectiveFocus: SubagentPanelFocus = canFocusContent ? focus : 'list'
 
   // Each subagent list entry uses 2 rows (name+status+elapsed, then model+label/tool).
-  const maxVisibleItems = Math.max(1, Math.floor(listRows / 2))
+  const maxVisibleItems = Math.max(1, Math.floor(listItemRows / 2))
   const windowStart = Math.max(0, Math.min(safeSelected - Math.floor(maxVisibleItems / 2), Math.max(0, ordered.length - maxVisibleItems)))
   const visibleItems = ordered.slice(windowStart, windowStart + maxVisibleItems)
 
@@ -2211,7 +2263,6 @@ export function SubagentPanel({
       : []),
     [preview, rightWidth, previewRows],
   )
-  const previewBodyRows = Math.max(1, previewRows - 3)
   const maxScroll = Math.max(0, previewLines.length - previewBodyRows)
   const clampedScroll = Math.min(previewScroll, maxScroll)
   const endIdx = Math.max(0, previewLines.length - clampedScroll)
@@ -2239,9 +2290,20 @@ export function SubagentPanel({
       ? fullRoute
       : (displayWidth(modelOnly) <= modelBudget ? modelOnly : clipPlainCells(modelOnly, modelBudget))
     const titleText = active.label !== '' ? `${active.name} · ${active.label}` : active.name
+    const contentFocused = effectiveFocus === 'content'
+    const lineBadge = previewLines.length > 0 ? `lines ${startIdx + 1}-${endIdx}/${previewLines.length}` : ''
+    const focusPrefix = contentFocused ? '▸ ' : '  '
+    const titleBudget = Math.max(10, paneWidth - displayWidth(focusPrefix) - (lineBadge !== '' ? displayWidth(lineBadge) + 2 : 0))
     return (
       <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
-        <Text color={theme.strong} bold wrap="truncate-end">{clipPlainCells(titleText, paneWidth)}</Text>
+        <Box justifyContent="space-between" width={paneWidth} flexShrink={0}>
+          <Text color={contentFocused ? theme.cell : theme.strong} bold wrap="truncate-end">
+            {focusPrefix}{clipPlainCells(titleText, titleBudget)}
+          </Text>
+          {lineBadge !== '' && (
+            <Text color={contentFocused ? theme.cell : theme.dim}>{lineBadge}</Text>
+          )}
+        </Box>
         <Text wrap="truncate-end">
           <Text color={active.status === 'running' ? theme.cell : active.status === 'completed' ? theme.ok : theme.error}>{statusText}</Text>
           <Text color={theme.dim}> · </Text>
@@ -2295,6 +2357,11 @@ export function SubagentPanel({
 
       <Box flexDirection={split ? 'row' : 'column'} height={bodyRows} width={innerWidth} overflowX="hidden" overflowY="hidden">
         <Box flexDirection="column" width={leftWidth} height={listRows} overflowX="hidden" overflowY="hidden">
+          {previewRows > 0 && (
+            <Text color={effectiveFocus === 'list' ? theme.cell : theme.dim} bold={effectiveFocus === 'list'} wrap="truncate-end">
+              {clipPlainCells(effectiveFocus === 'list' ? '▸ Agents (↑/↓)' : '  Agents (←)', leftWidth)}
+            </Text>
+          )}
           {visibleItems.map((item, idx) => {
             const actualIndex = windowStart + idx
             const isSelected = actualIndex === safeSelected
@@ -2345,7 +2412,9 @@ export function SubagentPanel({
       </Box>
 
       <Text color={theme.dim} wrap="truncate-end">
-        ↑/↓ select · PgUp/PgDn scroll ·{' '}
+        {effectiveFocus === 'content'
+          ? '↑/↓ scroll · ← list · g/G top/end · '
+          : (canFocusContent ? '↑/↓ select · →/enter scroll · PgUp/PgDn page · ' : '↑/↓ select · ')}
         <Text color={active?.status === 'running' ? theme.warn : theme.dim}>x interrupt</Text>
         {' '}· r refresh · esc close
       </Text>

@@ -19,6 +19,7 @@ import {
   ActivityGroupView,
   ApprovalPrompt,
   buildDetailLines,
+  buildPreviewLines,
   collectDetailGroups,
   type DetailFocus,
   DetailPanel,
@@ -40,6 +41,8 @@ import {
   statusLabel,
   StreamView,
   SubagentPanel,
+  type SubagentPanelFocus,
+  subagentPanelLayout,
   type TranscriptEntry,
   WorkPanel,
   workPanelHeight,
@@ -96,6 +99,7 @@ export function App({
   const [presetChoice, setPresetChoice] = useState(0)
   const [subagentChoice, setSubagentChoice] = useState(0)
   const [subagentPreviewScroll, setSubagentPreviewScroll] = useState(0)
+  const [subagentFocus, setSubagentFocus] = useState<SubagentPanelFocus>('list')
   const [imageChoice, setImageChoice] = useState<number | null>(null)
   const [sessionChoice, setSessionChoice] = useState(0)
   const [previewScroll, setPreviewScroll] = useState(0)
@@ -214,6 +218,7 @@ export function App({
     if (!agentsOpen) {
       setSubagentChoice(0)
       setSubagentPreviewScroll(0)
+      setSubagentFocus('list')
     }
   }, [agentsOpen])
 
@@ -386,6 +391,19 @@ export function App({
       + (custom !== null ? 2 : 0)
   const questionMaxDetailRows = Math.max(4, dynamicMaxHeight - activeGroupRows - activeQuestionChromeRows - bottomDockRows)
   const sessionBrowserMaxRows = Math.max(8, Math.min(24, dynamicMaxHeight - bottomDockRows - 2))
+  const subagentLayout = useMemo(
+    () => subagentPanelLayout(sessionBrowserMaxRows, dynamicMaxWidth),
+    [sessionBrowserMaxRows, dynamicMaxWidth],
+  )
+  const canFocusSubagentContent = subagentLayout.previewRows > 0 && selectedSubagent !== undefined
+  const effectiveSubagentFocus: SubagentPanelFocus = canFocusSubagentContent ? subagentFocus : 'list'
+  const subagentPreviewMaxScroll = useMemo(() => {
+    if (!agentsOpen || subagentLayout.previewRows <= 0) return 0
+    const preview = state.subagentPanel?.preview
+    if (preview === null || preview === undefined || preview.loading || preview.error !== undefined) return 0
+    const lines = buildPreviewLines(preview, subagentLayout.rightWidth)
+    return Math.max(0, lines.length - subagentLayout.previewBodyRows)
+  }, [agentsOpen, state.subagentPanel?.preview, subagentLayout.previewRows, subagentLayout.rightWidth, subagentLayout.previewBodyRows])
 
   // Keep bracketed paste active inside modals that accept text input (session search & custom answer).
   usePaste((pasted) => {
@@ -609,19 +627,33 @@ export function App({
     }
     if (activeModal === 'agents' && state.subagentPanel !== null) {
       const total = orderedSubagents.length
-      const previewCap = Math.max(0, (state.subagentPanel.preview?.messages.length ?? 0) * 12)
+      const stepSubagent = (delta: number): void => {
+        if (total === 0) return
+        setSubagentChoice((safeSubagentChoice + delta + total) % total)
+        setSubagentPreviewScroll(0)
+      }
+      const scrollPreviewUp = (step: number): void => {
+        setSubagentPreviewScroll(value => Math.min(subagentPreviewMaxScroll, Math.min(value, subagentPreviewMaxScroll) + step))
+      }
+      const scrollPreviewDown = (step: number): void => {
+        setSubagentPreviewScroll(value => Math.max(0, Math.min(value, subagentPreviewMaxScroll) - step))
+      }
       if (key.escape || (key.ctrl && input === 'c')) {
         engine.closeSubagentPanel()
       } else if (key.pageUp || (key.upArrow && (key.shift || key.meta))) {
-        setSubagentPreviewScroll(value => Math.min(previewCap, value + 6))
+        scrollPreviewUp(6)
       } else if (key.pageDown || (key.downArrow && (key.shift || key.meta))) {
-        setSubagentPreviewScroll(value => Math.max(0, value - 6))
-      } else if ((key.upArrow || input === 'k') && total > 0) {
-        setSubagentChoice((safeSubagentChoice + total - 1) % total)
+        scrollPreviewDown(6)
+      } else if (key.home || input === 'g') {
+        setSubagentPreviewScroll(subagentPreviewMaxScroll)
+      } else if (key.end || input === 'G') {
         setSubagentPreviewScroll(0)
-      } else if ((key.downArrow || input === 'j') && total > 0) {
-        setSubagentChoice((safeSubagentChoice + 1) % total)
-        setSubagentPreviewScroll(0)
+      } else if (input === '[') {
+        stepSubagent(-1)
+      } else if (input === ']') {
+        stepSubagent(1)
+      } else if (key.tab && canFocusSubagentContent) {
+        setSubagentFocus(prev => (prev === 'list' ? 'content' : 'list'))
       } else if (input.toLowerCase() === 'r' && selectedSubagent !== undefined) {
         void engine.loadSubagentPreview(selectedSubagent.id, true)
         flash(`Refreshed ${selectedSubagent.name}`, 1200, 'info')
@@ -630,6 +662,23 @@ export function App({
           flash(`${selectedSubagent.name} is already ${selectedSubagent.status}`, 1800, 'info')
         } else if (engine.interruptSubagent(selectedSubagent.id)) {
           flash(`Interrupt requested for ${selectedSubagent.name}`, 2000, 'warn')
+        }
+      } else if (effectiveSubagentFocus === 'list') {
+        if (key.upArrow || input === 'k') {
+          stepSubagent(-1)
+        } else if (key.downArrow || input === 'j') {
+          stepSubagent(1)
+        } else if ((key.rightArrow || key.return || input === 'l') && canFocusSubagentContent) {
+          setSubagentFocus('content')
+        }
+      } else {
+        // Content focus: ↑/↓ scroll transcript, ← returns to the subagent list.
+        if (key.upArrow || input === 'k') {
+          scrollPreviewUp(2)
+        } else if (key.downArrow || input === 'j') {
+          scrollPreviewDown(2)
+        } else if (key.leftArrow || input === 'h') {
+          setSubagentFocus('list')
         }
       }
       return
@@ -800,6 +849,7 @@ export function App({
             subagentLimit={state.subagentLimit}
             panel={state.subagentPanel}
             selected={safeSubagentChoice}
+            focus={effectiveSubagentFocus}
             previewScroll={subagentPreviewScroll}
             mainModel={state.model}
             maxRows={sessionBrowserMaxRows}
