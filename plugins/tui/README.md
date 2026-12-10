@@ -13,7 +13,7 @@ cap --continue         # 恢复本目录最近一段对话（也可用 cap -c）
 cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 ```
 
-插件以 `link:` 方式安装，修改 `src/` 后重启即生效。profile 位于 `$DSH_HOME/profiles/tui`，组合包为 `@deepseek-ai/dsh-base` 加本插件；模型路由（`llm-pi-ai`）、默认模型（`agent-default-model`）、MCP 服务（`mcp-manager`）以及 Agent 预设列表与默认模式（`agent-preset-registry`）由 `src/web-config.ts` 与 `src/web-presets.ts` 自动继承自 Web 端及 `$DSH_HOME/profiles/web/cordis.patch.yml`，网页端修改默认模式后启动或 `/new` 新建会话即可自动跟随。会话与网页端共用 `$DSH_HOME/sessions`。
+插件以 `link:` 方式安装，修改 `src/` 后重启即生效。profile 位于 `$DSH_HOME/profiles/tui`，组合包为 `@deepseek-ai/dsh-base` 加本插件，再加上 Web 端启用的插件（见下文「Web 插件实时同步」）；模型路由（`llm-pi-ai`）、默认模型（`agent-default-model`）、MCP 服务（`mcp-manager`）以及 Agent 预设列表与默认模式（`agent-preset-registry`）由 `src/web-config.ts` 与 `src/web-presets.ts` 自动继承自 Web 端及 `$DSH_HOME/profiles/web/cordis.patch.yml`，网页端修改默认模式后启动或 `/new` 新建会话即可自动跟随。会话与网页端共用 `$DSH_HOME/sessions`。
 
 ## 功能
 
@@ -59,6 +59,7 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | `src/web-config.ts` | 自动从 Web profile 继承模型路由、默认模型、MCP 配置、子代理设置与 Agent 预设默认设置 |
 | `src/web-presets.ts` | 加载 Web 内置预设与 `$DSH_HOME/profiles/web/cordis.patch.yml` 自定义预设到 `agent-preset-registry` |
 | `src/web-sync.ts` | 监听 `$DSH_HOME/profiles/web/cordis.patch.yml`，原地热同步子代理并发/深度限制与子代理模型路由设置 |
+| `src/plugin-sync.ts` | Web 插件实时同步：让 TUI 的组合包列表跟随 Web profile（含第三方插件链接），并把 Web 端修改的 volatile 插件设置原地同步到运行中的 TUI |
 | `src/clipboard-watch.ts` | 零轮询监听 Wayland 剪贴板复制并在底栏显示轻提示 |
 | `src/ui/App.tsx` | 布局与全局按键 |
 | `src/ui/views.tsx` | 头部、对话条目、运行状态、底栏、审批框、恢复列表 |
@@ -76,3 +77,12 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 - 模型服务若不做增量流式输出，正文与思考会在生成结束时一次性出现（界面照常显示运行状态）。
 - 第一次运行、还没有任何会话时，菜单里只有内置命令（缓存为空）。
 - 若需要启用子代理工具，请用 `cap --subagents` 启动。
+
+## Web 插件实时同步
+
+Web 端是插件的唯一管理入口：在 Web **插件**页启用、关闭、安装或调参后，正在运行的 `cap` 会在几秒内跟上，无需重启，底栏会提示 `Synced Web plugins (…)` / `Synced Web settings (…)`。
+
+- **组合包**：TUI 的 `dsh.profile.bundles` = TUI profile 自己列的组合包 + Web 启用的组合包（跳过只属于 Web 的 `@deepseek-ai/dsh-web-app`）。随安装提供的组合包按名字加入；从 Web 插件页安装的第三方插件装在 Web profile 里，同步器在 `profiles/tui/node_modules` 建一个指向它的链接并登记为 `link:` 依赖。改写清单后由 profile HMR（`root: []`，只做 profile 对齐，不监听模块）加载或卸载，只影响变化的行，不会重挂载终端界面。
+- **设置**：TUI 里与 Web patch 同 id 的插件，其 volatile 字段取 Web 的值并原地生效；非 volatile 字段（如监工的 `idleTools`）要重启 `cap` 才生效。TUI profile patch 自己配置的行以 TUI 为准。
+- **记录与排除**：同步器把自己加入的组合包和链接记在 `profiles/tui/.captura-web-sync.json`，TUI profile 自己列的组合包永远不会被移除。不想在 TUI 里加载某个 Web 插件时，把包名写进该文件的 `exclude` 数组。
+- **失败提示**：Web 启用的插件在 TUI 中加载失败会提示 `Web plugin could not load in TUI: …`；Web 列出但两边都没安装的包会提示 `not installed`。已停用第三方插件的链接在下次启动 `cap` 时清理。

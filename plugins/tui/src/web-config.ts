@@ -135,6 +135,54 @@ export function readWebRowConfig<T>(dshHome: string, rowId: string, fallback: T)
 }
 
 /**
+ * Read the last effective `config` of every row in `$DSH_HOME/profiles/web/cordis.patch.yml`, with the
+ * same rules as {@link readWebRowConfig}: `- insert:` blocks are flattened, a `disabled: true` row
+ * drops its config, and unevaluated `!!js` expressions are stripped.
+ * @param dshHome - active `$DSH_HOME` root directory.
+ * @returns row id to plain config object; rows without an object config are omitted.
+ */
+export function readWebRowConfigs(dshHome: string): Map<string, Record<string, unknown>> {
+  const found = new Map<string, Record<string, unknown>>()
+  const disabled = new Set<string>()
+  for (const row of readWebPatchRows(dshHome)) {
+    if (typeof row.id !== 'string') continue
+    if (row.disabled === true) {
+      disabled.add(row.id)
+      continue
+    }
+    if (row.disabled === false) disabled.delete(row.id)
+    if (row.config === undefined) continue
+    const cleaned = stripJsTags(row.config)
+    if (typeof cleaned === 'object' && cleaned !== null && !Array.isArray(cleaned)) {
+      found.set(row.id, cleaned as Record<string, unknown>)
+    }
+  }
+  for (const id of disabled) found.delete(id)
+  return found
+}
+
+/**
+ * Read the row ids a bundle patch file declares, including rows inside `- insert:` blocks.
+ * @param file - absolute path of a bundle's `cordis.patch.yml`.
+ * @returns the declared row ids in file order; empty when the file is missing or unreadable.
+ */
+export function readPatchFileRowIds(file: string): string[] {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return []
+  }
+  try {
+    const parsed = yaml.load(text, { schema: SAFE_PATCH_SCHEMA })
+    if (!Array.isArray(parsed)) return []
+    return flattenPatchRows(parsed).flatMap(row => typeof row.id === 'string' ? [row.id] : [])
+  } catch {
+    return []
+  }
+}
+
+/**
  * Read MCP manager configuration from `$DSH_HOME/profiles/web/cordis.patch.yml`, merging both
  * `mcp-manager.config.servers` and standalone `@deepseek-ai/dsh-mcp-manager/server` rows.
  * @param dshHome - active `$DSH_HOME` root directory.

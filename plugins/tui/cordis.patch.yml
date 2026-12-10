@@ -179,6 +179,6 @@
     path: ':memory:'
     openAt: first-search
 
-# Live reloads would remount the terminal application mid-conversation.
-- id: hmr
-  disabled: true
+# Profile reconciliation stays on (inherited from dsh-base with no module roots), so bundles the
+# Web profile switches on or off load and unload in a running `cap` (see src/plugin-sync.ts).
+# Reconciliation only touches rows whose options change; the terminal application row has none.

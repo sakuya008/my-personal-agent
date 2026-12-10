@@ -11,6 +11,7 @@
   "references": [
     { "path": "../../vendor/cordis" },
     { "path": "../../vendor/loader" },
+    { "path": "../../vendor/cosmokit" },
     { "path": "../../packages/core/agent" },
     { "path": "../../packages/core/agent-default-model" },
     { "path": "../../packages/attachment/attachment" },

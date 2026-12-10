@@ -43,6 +43,7 @@ import {
 import { isSubagentsDisabled, readWebDefaultPresetId } from './web-config.ts'
 import { resolvePreferredLocale, resolvePresetDisplayMeta } from './web-presets.ts'
 import { formatWebSubagentSyncToast, startWebSubagentConfigWatcher, type WebSubagentConfigWatcher } from './web-sync.ts'
+import { formatPluginSyncToast, startWebPluginSync, type WebPluginSync } from './plugin-sync.ts'
 import { extractLastCodeBlock, writeClipboard } from './workspace.ts'
 import {
   cleanupTempImages,
@@ -868,6 +869,7 @@ export class TuiEngine {
   private screenClearer: (() => void) | undefined
   private toastListener: ((text: string) => void) | undefined
   private webSyncWatcher: WebSubagentConfigWatcher | undefined
+  private webPluginSync: WebPluginSync | undefined
   private sessionCatalog: readonly ResumeChoice[] = []
   private readonly previewCache = new Map<string, SessionPreview>()
   private searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -1215,6 +1217,12 @@ export class TuiEngine {
         this.refreshWorkState()
         this.toastListener?.(formatWebSubagentSyncToast(outcome))
       },
+    })
+    this.webPluginSync?.stop()
+    this.webPluginSync = startWebPluginSync({
+      ctx: this.ctx,
+      dshHome: this.dshHome,
+      onEvent: (event) => { this.toastListener?.(formatPluginSyncToast(event)) },
     })
     this.cliPresetOverride = options.preset
     await this.refreshPresetRoster()
@@ -1745,9 +1753,6 @@ export class TuiEngine {
   private async runSessionFullTextSearch(queryText: string, scope: SessionBrowserScope, token: number): Promise<void> {
     const query = this.ctx.get('sessionQuery')
     if (query === undefined) return
-    this.webSyncWatcher?.stop()
-    this.webSyncWatcher = undefined
-    this.toastListener = undefined
     this.searchAbort?.abort()
     const abort = new AbortController()
     this.searchAbort = abort
@@ -1946,9 +1951,6 @@ export class TuiEngine {
   closeSessionBrowser(): void {
     this.searchToken += 1
     this.previewToken += 1
-    this.webSyncWatcher?.stop()
-    this.webSyncWatcher = undefined
-    this.toastListener = undefined
     this.searchAbort?.abort()
     this.searchAbort = undefined
     if (this.searchTimer !== undefined) {
@@ -2760,6 +2762,8 @@ export class TuiEngine {
     }
     this.webSyncWatcher?.stop()
     this.webSyncWatcher = undefined
+    this.webPluginSync?.stop()
+    this.webPluginSync = undefined
     this.toastListener = undefined
     this.searchAbort?.abort()
     this.searchAbort = undefined
