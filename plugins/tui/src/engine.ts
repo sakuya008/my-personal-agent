@@ -13,8 +13,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { installModelSelection, type Agent, type AgentOptions } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentOptions, type AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { CommandSubmitAttachment } from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-goal'
@@ -39,7 +40,8 @@ import {
   stageLocalFile,
   type PendingAttachment,
 } from './attachments.ts'
-import { isSubagentsDisabled } from './web-config.ts'
+import { isSubagentsDisabled, readWebDefaultPresetId } from './web-config.ts'
+import { resolvePreferredLocale, resolvePresetDisplayMeta } from './web-presets.ts'
 import { extractLastCodeBlock, writeClipboard } from './workspace.ts'
 import {
   cleanupTempImages,
@@ -81,6 +83,15 @@ export interface ModelChoice {
   readonly model: string
   readonly label: string
   readonly efforts: readonly ReasoningEffortId[]
+}
+
+/** One selectable Agent preset mode offered by `/preset`. */
+export interface PresetChoice {
+  readonly id: string
+  readonly label: string
+  readonly description: string
+  readonly isDefault: boolean
+  readonly broken?: string
 }
 
 /** Active long-running goal summary displayed in the work panel and footer. */
@@ -239,6 +250,7 @@ export interface TuiState {
   readonly imageViewer: ImageViewerState | null
   readonly images: readonly ConversationImage[]
   readonly modelChoices: readonly ModelChoice[] | null
+  readonly presetChoices: readonly PresetChoice[] | null
   readonly question: PendingQuestion | null
   readonly pendingAttachments: readonly PendingAttachment[]
   readonly inbox: readonly InboxEntry[]
@@ -250,6 +262,9 @@ export interface TuiState {
   readonly mcpIssueCount: number
   readonly verbose: boolean
   readonly subagentsEnabled: boolean
+  readonly agentPreset: string | null
+  readonly agentPresetLabel: string | null
+  readonly agentPresetLocked: boolean
   readonly mode: string | null
   readonly provider: string
   readonly model: string
@@ -265,6 +280,8 @@ export interface StartOptions {
   readonly resume?: string | undefined
   /** Resume the most recent Session recorded in the working directory. */
   readonly continueLatest?: boolean | undefined
+  /** Explicit Agent preset ID requested via `--preset`. */
+  readonly preset?: string | undefined
 }
 
 const BUILTIN_COMMANDS: readonly CommandChoice[] = [
@@ -273,8 +290,9 @@ const BUILTIN_COMMANDS: readonly CommandChoice[] = [
   { name: 'prev', description: 'Switch back to the previous conversation' },
   { name: 'rename', description: 'Rename the current conversation (/rename <title>)' },
   { name: 'fork', description: 'Fork the current conversation into a new session' },
+  { name: 'preset', description: 'Switch Agent preset mode matching Web (/preset [id|name])' },
   { name: 'model', description: 'Switch model and reasoning effort (/model)' },
-  { name: 'mode', description: 'Show or set the permission mode' },
+  { name: 'mode', description: 'Show or set permission mode or Agent preset (/mode [name])' },
   { name: 'mcp', description: 'Inspect, probe, or restart MCP servers (/mcp [probe|restart <name>])' },
   { name: 'diff', description: 'Show colored unified diff of recent file changes (/diff [index|file])' },
   { name: 'usage', description: 'Show cumulative token and cache usage for this session' },
@@ -691,6 +709,11 @@ export class TuiEngine {
   private cachedCommandsAgent: Agent | undefined
   private jobEventsUnsub: (() => void) | undefined
   private lastChanges: { readonly seq: number; readonly files: readonly WorkspaceChangedFile[] } | null = null
+  private readonly dshHome: string
+  private readonly displayLocale: 'zh' | 'en'
+  private cliPresetOverride: string | undefined
+  private stagedPreset: string | undefined
+  private presetRosterCache: readonly PresetChoice[] = []
   private readonly disposers: (() => void)[] = []
 
   /**
@@ -707,6 +730,10 @@ export class TuiEngine {
   ) {
     const selection = ctx.get('agentDefaultModel')?.currentSelection()
     const dshHome = ctx.get('profileContext')?.home ?? dirname(commandCache)
+    this.dshHome = dshHome
+    this.displayLocale = resolvePreferredLocale(dshHome)
+    const initialPreset = ctx.get('agentPresets')?.defaultId ?? readWebDefaultPresetId(dshHome)
+    const initialPresetMeta = resolvePresetDisplayMeta({ id: initialPreset }, this.displayLocale)
     this.state = {
       done: [{ kind: 'header', id: 'header-0' }],
       live: [],
@@ -721,6 +748,7 @@ export class TuiEngine {
       imageViewer: null,
       images: [],
       modelChoices: null,
+      presetChoices: null,
       question: null,
       pendingAttachments: [],
       inbox: [],
@@ -732,6 +760,9 @@ export class TuiEngine {
       mcpIssueCount: 0,
       verbose: false,
       subagentsEnabled: !isSubagentsDisabled(dshHome),
+      agentPreset: initialPreset,
+      agentPresetLabel: initialPresetMeta.label,
+      agentPresetLocked: false,
       mode: null,
       provider: selection?.provider ?? '',
       model: selection?.model ?? 'no model',
@@ -977,12 +1008,14 @@ export class TuiEngine {
    */
   async start(options: StartOptions): Promise<void> {
     await this.ctx.get('loader')?.await()
+    this.cliPresetOverride = options.preset
+    await this.refreshPresetRoster()
     let resumeId = options.resume
     if (resumeId === undefined && options.continueLatest === true) {
       resumeId = (await this.listResumable())[0]?.id
       if (resumeId === undefined) this.notice('info', 'No earlier conversation in this directory; starting a new one.')
     }
-    if (resumeId === undefined) await this.newSession(false)
+    if (resumeId === undefined) await this.newSession(false, options.preset)
     else await this.resume(resumeId, { clearScreen: false })
   }
 
@@ -1045,8 +1078,9 @@ export class TuiEngine {
   /**
    * Start a fresh Session.
    * @param announce - whether to clear the previous transcript and announce a new conversation.
+   * @param presetOverride - optional explicit Agent preset to stage for the new session.
    */
-  async newSession(announce = true): Promise<void> {
+  async newSession(announce = true, presetOverride?: string): Promise<void> {
     this.resumeToken += 1
     if (this.agent !== undefined && this.agent.id !== '') {
       this.previousSessionId = this.agent.id
@@ -1061,6 +1095,8 @@ export class TuiEngine {
       this.resetTranscript()
     }
     const selection = this.selectedModel ?? this.ctx.get('agentDefaultModel')?.currentSelection()
+    const resolvedPreset = await this.resolvePresetForNewSession(presetOverride)
+    this.stagedPreset = resolvedPreset?.id
     this.set({
       sessionId: '',
       sessionTitle: '',
@@ -1072,6 +1108,7 @@ export class TuiEngine {
       approval: null,
       question: null,
       modelChoices: null,
+      presetChoices: null,
       pendingAttachments: [],
       inbox: [],
       contextUsage: null,
@@ -1083,8 +1120,15 @@ export class TuiEngine {
       model: selection?.model ?? this.state.model,
       effort: selection?.reasoningEffort,
       mode: this.state.mode ?? this.defaultMode(),
+      agentPreset: resolvedPreset?.id ?? null,
+      agentPresetLabel: resolvedPreset?.label ?? null,
+      agentPresetLocked: false,
+      subagentsEnabled: resolvedPreset === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(resolvedPreset.id),
     })
-    if (announce) this.notice('info', 'New conversation')
+    if (announce) {
+      const modeSuffix = resolvedPreset === null ? '' : ` · ${resolvedPreset.label}`
+      this.notice('info', `New conversation${modeSuffix}`)
+    }
   }
 
   /** The Agent for the next message, creating its Session on first use (deduplicated across concurrent callers). */
@@ -1094,11 +1138,15 @@ export class TuiEngine {
     const agents = this.ctx.get('agents')
     if (agents === undefined) throw new Error('the agents service is not available')
     const promise = (async (): Promise<Agent> => {
+      const composition = await this.composePresetSetup(this.stagedPreset ?? this.state.agentPreset ?? undefined)
       const handle = await agents.create({
         sessionId: brandString<SessionId>(`session-${randomUUID()}`),
-        meta: { cwd: this.state.cwd },
+        meta: {
+          cwd: this.state.cwd,
+          ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
+        },
         agentOptions: this.agentOptions(),
-        setup: (agentCtx) => { installModelSelection(agentCtx) },
+        setup: composition.setup,
       })
       const presets = this.ctx.get('permissionPresets')
       const chosen = this.state.mode
@@ -1152,10 +1200,13 @@ export class TuiEngine {
     if (existingLive !== undefined) {
       agent = existingLive
     } else {
+      const recordedPreset = await this.readRecordedPresetForSession(sessionId)
+      const composition = await this.composePresetSetup(recordedPreset, { allowFallback: true })
+      if (token !== this.resumeToken) return
       const handle = await agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
-        setup: (agentCtx) => { installModelSelection(agentCtx) },
+        setup: composition.setup,
       })
       if (token !== this.resumeToken) {
         await handle.dispose().catch(() => {})
@@ -1163,6 +1214,7 @@ export class TuiEngine {
       }
       agent = handle.agent
       handleDispose = handle.dispose
+      if (composition.fallbackNotice !== undefined) this.notice('warn', composition.fallbackNotice)
     }
     const title = await this.ctx.get('sessionQuery')?.readTitle(sessionId).catch(() => undefined)
     if (token !== this.resumeToken) {
@@ -1882,6 +1934,255 @@ export class TuiEngine {
     }, () => {})
   }
 
+  /** Whether an Agent preset is expected to expose subagent delegation tools. */
+  private presetSupportsSubagents(presetId: string): boolean {
+    return presetId !== 'nosub' && presetId !== 'minimal'
+  }
+
+  /** Whether no turn has started on `agent`, matching `agentPresets.select()` blank-session rules. */
+  private isAgentBlank(agent: Agent): boolean {
+    const agents = this.ctx.get('agents')
+    if (agents !== undefined && typeof agents.turnBoundaryOf === 'function') {
+      const boundary = agents.turnBoundaryOf(agent.session)
+      return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
+    }
+    return !agent.session.snapshotEvents().some(event => event.type === 'turn/start')
+  }
+
+  /** Resolve a friendly display label for `presetId` from cached roster metadata or built-in copy. */
+  private labelForPreset(presetId: string | null): string | null {
+    if (presetId === null) return null
+    const cached = this.presetRosterCache.find(item => item.id === presetId)
+    if (cached !== undefined) return cached.label
+    return resolvePresetDisplayMeta({ id: presetId }, this.displayLocale).label
+  }
+
+  /** Read all available Agent presets from `agentPresets` and mark Web's current effective default. */
+  async refreshPresetRoster(): Promise<readonly PresetChoice[]> {
+    const registry = this.ctx.get('agentPresets')
+    if (registry === undefined) {
+      this.presetRosterCache = []
+      return []
+    }
+    const raw = await registry.list()
+    const webDefault = readWebDefaultPresetId(this.dshHome)
+    const effectiveDefault = raw.some(item => item.id === webDefault)
+      ? webDefault
+      : (registry.defaultId ?? raw[0]?.id)
+    const choices: PresetChoice[] = raw.map((item) => {
+      const display = resolvePresetDisplayMeta(item, this.displayLocale)
+      return {
+        id: item.id,
+        label: display.label,
+        description: display.description,
+        isDefault: item.id === effectiveDefault,
+        ...(item.broken === undefined ? {} : { broken: item.broken }),
+      }
+    })
+    this.presetRosterCache = choices
+    return choices
+  }
+
+  /** Choose the Agent preset for a fresh conversation, following Web's latest default unless overridden. */
+  private async resolvePresetForNewSession(explicit?: string): Promise<PresetChoice | null> {
+    const choices = await this.refreshPresetRoster()
+    if (choices.length === 0) return null
+    const usable = (id: string | undefined): PresetChoice | undefined =>
+      id === undefined ? undefined : choices.find(item => item.id === id && item.broken === undefined)
+    if (explicit !== undefined) {
+      const direct = usable(explicit)
+      if (direct !== undefined) return direct
+      const broken = choices.find(item => item.id === explicit)
+      if (broken !== undefined) {
+        this.notice('warn', `Preset "${broken.label}" (${broken.id}) failed to load: ${broken.broken ?? 'unavailable'}`)
+      } else {
+        this.notice('warn', `Unknown Agent preset "${explicit}"; falling back to default.`)
+      }
+    }
+    if (this.cliPresetOverride !== undefined && explicit === undefined) {
+      const cliPick = usable(this.cliPresetOverride)
+      if (cliPick !== undefined) return cliPick
+    }
+    const subOverride = process.env.CAP_SUBAGENTS
+    const webDefault = readWebDefaultPresetId(this.dshHome)
+    if (subOverride === '1' && webDefault === 'nosub') {
+      const std = usable('standard')
+      if (std !== undefined) return std
+    } else if (subOverride === '0') {
+      const nosub = usable('nosub')
+      if (nosub !== undefined) return nosub
+    }
+    return usable(webDefault)
+      ?? usable(this.ctx.get('agentPresets')?.defaultId)
+      ?? choices.find(item => item.broken === undefined)
+      ?? choices[0]
+      ?? null
+  }
+
+  /** Read the committed Agent preset ID recorded in a stored Session before resuming it. */
+  private async readRecordedPresetForSession(sessionId: SessionId): Promise<string | undefined> {
+    const query = this.ctx.get('sessionQuery')
+    if (query === undefined) return undefined
+    try {
+      using observation = await query.observeSession(sessionId)
+      const projected = observation.projections?.values?.agentPreset
+      if (typeof projected === 'string' && projected !== '') return projected
+      const headerPreset = observation.header.agentPreset
+      return typeof headerPreset === 'string' && headerPreset !== '' ? headerPreset : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Build the Agent `setup` callback and header `agentPreset` for create, resume, or fork. */
+  private async composePresetSetup(
+    requestedId: string | undefined,
+    options: { readonly allowFallback?: boolean } = {},
+  ): Promise<{ readonly agentPreset?: string; readonly setup: AgentSetup; readonly fallbackNotice?: string }> {
+    const presets = this.ctx.get('agentPresets')
+    if (presets === undefined) {
+      return { setup: (agentCtx) => { installModelSelection(agentCtx) } }
+    }
+    const choices = await this.refreshPresetRoster()
+    if (choices.length === 0) {
+      return { setup: (agentCtx) => { installModelSelection(agentCtx) } }
+    }
+    let targetId = requestedId
+    let fallbackNotice: string | undefined
+    if (targetId !== undefined) {
+      const match = choices.find(item => item.id === targetId && item.broken === undefined)
+      if (match === undefined) {
+        if (options.allowFallback !== true) {
+          const broken = choices.find(item => item.id === targetId)
+          if (broken !== undefined) {
+            throw new Error(`Agent preset "${broken.label}" (${broken.id}) failed to load: ${broken.broken ?? 'unavailable'}`)
+          }
+          throw new Error(`Unknown Agent preset "${targetId}"`)
+        }
+        const fallback = await this.resolvePresetForNewSession()
+        if (fallback === null) return { setup: (agentCtx) => { installModelSelection(agentCtx) } }
+        fallbackNotice = `Session preset "${targetId}" is unavailable; resumed with ${fallback.label} (${fallback.id}).`
+        targetId = fallback.id
+      }
+    } else {
+      const fallback = await this.resolvePresetForNewSession()
+      targetId = fallback?.id
+    }
+    if (targetId === undefined) {
+      return { setup: (agentCtx) => { installModelSelection(agentCtx) } }
+    }
+    const resolvedId = (await presets.resolve(targetId)).id
+    return {
+      agentPreset: resolvedId,
+      setup: async (agentCtx) => {
+        installModelSelection(agentCtx)
+        await presets.mount(agentCtx, resolvedId)
+      },
+      ...(fallbackNotice === undefined ? {} : { fallbackNotice }),
+    }
+  }
+
+  /** Open the interactive Agent preset picker (`/preset`). */
+  async openPresetPicker(): Promise<void> {
+    const choices = await this.refreshPresetRoster()
+    if (choices.length === 0) {
+      this.notice('error', 'No Agent presets are configured.')
+      return
+    }
+    this.set({ presetChoices: choices })
+  }
+
+  /**
+   * Apply a selected Agent preset, or dismiss the picker when `choice` is undefined.
+   * On a blank session, switches immediately (matching Web); once a session has started turns,
+   * opens a new conversation under the chosen preset so existing history stays consistent.
+   * @param choice - chosen preset entry, or undefined to cancel.
+   */
+  async selectPreset(choice: PresetChoice | undefined): Promise<void> {
+    this.set({ presetChoices: null })
+    if (choice === undefined) return
+    if (choice.broken !== undefined) {
+      this.notice('error', `Cannot switch to ${choice.label} (${choice.id}): ${choice.broken}`)
+      return
+    }
+    if (this.state.busy) {
+      this.notice('warn', 'Wait for the current turn to finish before switching Agent modes.')
+      return
+    }
+    if (this.agent === undefined) {
+      this.stagedPreset = choice.id
+      this.set({
+        agentPreset: choice.id,
+        agentPresetLabel: choice.label,
+        agentPresetLocked: false,
+        subagentsEnabled: this.presetSupportsSubagents(choice.id),
+      })
+      this.notice('ok', `Mode set to ${choice.label} (${choice.id})`)
+      return
+    }
+    if (this.isAgentBlank(this.agent)) {
+      const presets = this.ctx.get('agentPresets')
+      if (presets === undefined) {
+        this.notice('error', 'Agent preset registry is not available.')
+        return
+      }
+      try {
+        await presets.select(this.agent, choice.id)
+        this.stagedPreset = choice.id
+        this.cachedCommandsResult = undefined
+        this.cachedCommandsAgent = undefined
+        this.set({
+          agentPreset: choice.id,
+          agentPresetLabel: choice.label,
+          agentPresetLocked: false,
+          subagentsEnabled: this.presetSupportsSubagents(choice.id),
+        })
+        this.notice('ok', `Mode set to ${choice.label} (${choice.id})`)
+      } catch (error: unknown) {
+        this.reportError(error)
+      }
+      return
+    }
+    if (choice.id === this.state.agentPreset) {
+      this.notice('info', `Already in ${choice.label} (${choice.id}).`)
+      return
+    }
+    await this.newSession(true, choice.id)
+  }
+
+  /** Match a user query against available Agent presets by id or display label and switch. */
+  private async switchPresetByQuery(query: string): Promise<boolean> {
+    const choices = await this.refreshPresetRoster()
+    if (choices.length === 0) return false
+    const needle = query.trim().toLowerCase()
+    const matched = choices.find(choice => choice.id.toLowerCase() === needle)
+      ?? choices.find(choice => choice.label.toLowerCase() === needle)
+      ?? choices.find(choice => choice.id.toLowerCase().includes(needle) || choice.label.toLowerCase().includes(needle))
+    if (matched === undefined) return false
+    await this.selectPreset(matched)
+    return true
+  }
+
+  /** List skills visible to the active Agent or the currently staged Agent preset. */
+  private async listSkillsForCurrentScope() {
+    const registry = this.ctx.get('skills')
+    if (registry === undefined) return []
+    if (this.agent !== undefined) {
+      return await registry.list({ scope: this.agent, cwd: this.state.cwd })
+    }
+    const presets = this.ctx.get('agentPresets')
+    const stagedId = this.stagedPreset ?? this.state.agentPreset ?? undefined
+    if (presets !== undefined && stagedId !== undefined) {
+      try {
+        await using scope = await presets.acquireScope(stagedId)
+        return await registry.list({ scope: scope.key, cwd: this.state.cwd })
+      } catch {
+        // Fall back to unscoped listing if the preset cannot be acquired.
+      }
+    }
+    return await registry.list({ cwd: this.state.cwd })
+  }
+
   /** Toggle expanded detail view (Ctrl+O) for thinking blocks and full tool outputs. */
   toggleVerbose(): boolean {
     const next = !this.state.verbose
@@ -2148,6 +2449,13 @@ export class TuiEngine {
     this.cachedCommandsAgent = undefined
     const current = agent.model.current()
     const presets = this.ctx.get('permissionPresets')
+    const agentPresets = this.ctx.get('agentPresets')
+    const activePresetId = agentPresets?.presetForSession(agent.session)
+      ?? agentPresets?.composedPreset(agent.ctx)
+      ?? this.stagedPreset
+      ?? this.state.agentPreset
+      ?? null
+    const presetLocked = !this.isAgentBlank(agent)
     const token = ++this.modelInfoToken
     this.modelContextWindow = undefined
     const titleService = (this.ctx as unknown as { get(name: string): unknown }).get('sessionTitle') as SessionTitleLike | undefined
@@ -2165,6 +2473,10 @@ export class TuiEngine {
       model: current?.model ?? this.state.model,
       effort: current?.reasoningEffort,
       mode: presets?.current(agent.session) ?? null,
+      agentPreset: activePresetId,
+      agentPresetLabel: this.labelForPreset(activePresetId),
+      agentPresetLocked: presetLocked,
+      subagentsEnabled: activePresetId === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(activePresetId),
       busy: agent.status === 'running',
       live: override?.live ?? [],
       ...(override?.done !== undefined ? { done: override.done } : {}),
@@ -2190,7 +2502,8 @@ export class TuiEngine {
     if (agent === undefined) return
     let planActive = this.state.planActive
     try {
-      const plan = this.ctx.get('planMode')?.get(agent)
+      const planService = this.ctx.get('agentPresets')?.serviceFor(agent, 'planMode') ?? this.ctx.get('planMode')
+      const plan = planService?.get(agent)
       planActive = plan !== undefined && (plan.active || plan.pending === true)
     } catch {
       // Optional service.
@@ -2286,8 +2599,8 @@ export class TuiEngine {
           '        /file <path...> attach file(s) · /file clear remove all · backspace on empty removes last',
           'Busy:   enter steers or queues (tab switches mode while running) · /steer <msg> · /queue <msg|clear>',
           'Keys:   enter send · \\ + enter newline · ← sessions (on empty box) · ↑/↓ history · esc interrupt',
-          '        ctrl+o expand/collapse details · shift+tab permission mode · ctrl+c clear / quit',
-          `Mode:   subagents ${this.state.subagentsEnabled ? 'enabled' : 'disabled (launch with cap --subagents to enable)'}`,
+          '        ctrl+o expand/collapse details · shift+tab permission mode · /preset Agent mode · ctrl+c clear / quit',
+          `Preset: ${this.state.agentPresetLabel ?? this.state.agentPreset ?? 'default'}${this.state.agentPreset === null ? '' : ` (${this.state.agentPreset})`}${this.state.agentPresetLocked ? ' · locked on active session' : ''}`,
         ].join('\n'))
         return undefined
       case 'view':
@@ -2390,9 +2703,7 @@ export class TuiEngine {
           this.notice('info', 'Skill registry is not available.')
           return undefined
         }
-        const list = await registry.list(
-          this.agent === undefined ? { cwd: this.state.cwd } : { scope: this.agent, cwd: this.state.cwd },
-        )
+        const list = await this.listSkillsForCurrentScope()
         if (list.length === 0) {
           this.notice('info', 'No skills installed.')
           return undefined
@@ -2674,13 +2985,19 @@ export class TuiEngine {
         const inheritedEventCount = events.length as SessionLogOffset
         const parentId = sourceAgent.id
         const cwd = sourceAgent.session.header.cwd ?? this.state.cwd
+        const sourcePreset = this.ctx.get('agentPresets')?.presetForSession(sourceAgent.session) ?? this.state.agentPreset ?? undefined
+        const composition = await this.composePresetSetup(sourcePreset, { allowFallback: true })
         const handle = await agents.create({
           sessionId: brandString<SessionId>(`session-${randomUUID()}`),
-          meta: { cwd, isSeeded: true },
+          meta: {
+            cwd,
+            isSeeded: true,
+            ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
+          },
           seed,
           inheritedEventCount,
           agentOptions: this.agentOptions(),
-          setup: (agentCtx) => { installModelSelection(agentCtx) },
+          setup: composition.setup,
         })
         await this.releaseAgent()
         this.previousSessionId = parentId
@@ -2781,17 +3098,49 @@ export class TuiEngine {
         this.selectModel(matched)
         return undefined
       }
+      case 'preset':
+      case 'presets':
+      case 'agent-mode': {
+        if (rawArgs === '') {
+          await this.openPresetPicker()
+          return undefined
+        }
+        const switched = await this.switchPresetByQuery(rawArgs)
+        if (!switched) {
+          const choices = await this.refreshPresetRoster()
+          const available = choices.map(c => `${c.id} (${c.label})`).join(', ')
+          this.notice('error', `Unknown Agent preset "${rawArgs}".${available === '' ? '' : ` Available: ${available}`}`)
+        }
+        return undefined
+      }
       case 'mode': {
         const presets = this.ctx.get('permissionPresets')
-        if (presets === undefined) return undefined
-        const names = presets.catalog().options.map(option => option.name)
+        const permNames = presets?.catalog().options.map(option => option.name) ?? []
+        const agentChoices = await this.refreshPresetRoster()
         if (rest[0] === undefined) {
-          this.notice('info', `Mode: ${this.state.mode ?? 'unknown'}  (available: ${names.join(', ')})`)
-        } else if (names.includes(rest[0])) {
-          this.applyPermissionPreset(rest[0])
-        } else {
-          this.notice('error', `Unknown mode "${rest[0]}". Available: ${names.join(', ')}`)
+          const parts: string[] = []
+          if (presets !== undefined) {
+            parts.push(`Permission: ${this.state.mode ?? 'unknown'} (${permNames.join(', ')}; Shift+Tab to cycle)`)
+          }
+          if (agentChoices.length > 0) {
+            const currentLabel = this.state.agentPresetLabel ?? this.state.agentPreset ?? 'default'
+            const presetNames = agentChoices.map(c => c.id).join(', ')
+            parts.push(`Agent preset: ${currentLabel} (${presetNames}; /preset to switch)`)
+          }
+          if (parts.length > 0) this.notice('info', parts.join('\n'))
+          return undefined
         }
+        if (presets !== undefined && permNames.includes(rest[0])) {
+          this.applyPermissionPreset(rest[0])
+          return undefined
+        }
+        if (await this.switchPresetByQuery(rawArgs)) {
+          return undefined
+        }
+        const availParts: string[] = []
+        if (permNames.length > 0) availParts.push(`permission: ${permNames.join(', ')}`)
+        if (agentChoices.length > 0) availParts.push(`preset: ${agentChoices.map(c => c.id).join(', ')}`)
+        this.notice('error', `Unknown mode "${rawArgs}". Available: ${availParts.join(' | ')}`)
         return undefined
       }
       default:
@@ -2816,9 +3165,7 @@ export class TuiEngine {
       const skillRegistry = this.ctx.get('skills')
       if (skillRegistry !== undefined && name !== '') {
         try {
-          const skills = await skillRegistry.list(
-            this.agent === undefined ? { cwd: this.state.cwd } : { scope: this.agent, cwd: this.state.cwd },
-          )
+          const skills = await this.listSkillsForCurrentScope()
           if (skills.some(skill => skill.name.toLowerCase() === name)) {
             return await this.sendPrompt(line, delivery)
           }
@@ -2890,7 +3237,7 @@ export class TuiEngine {
           this.attemptOutputTokens = 0
           this.attemptEstimatedTokens = 0
           this.attemptHasUsage = false
-          this.set({ busy: true, turnStartedAt: Date.now(), outputTokens: 0, currentTurn: this.turnSeq })
+          this.set({ busy: true, turnStartedAt: Date.now(), outputTokens: 0, currentTurn: this.turnSeq, agentPresetLocked: true })
           this.refreshWorkState()
         }
         return
@@ -3000,6 +3347,18 @@ export class TuiEngine {
       }
       default: {
         const evType: string = event.type
+        if (evType === 'agent-preset/selected') {
+          const nextId = (event.data as { agentPreset?: unknown }).agentPreset
+          if (typeof nextId === 'string' && nextId !== '') {
+            this.stagedPreset = nextId
+            this.set({
+              agentPreset: nextId,
+              agentPresetLabel: this.labelForPreset(nextId),
+              subagentsEnabled: this.presetSupportsSubagents(nextId),
+            })
+          }
+          return
+        }
         if (evType === 'session/title') {
           const title = (event.data as { title?: unknown }).title
           if (typeof title === 'string' && title !== this.state.sessionTitle) {

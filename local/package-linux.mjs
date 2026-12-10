@@ -290,7 +290,7 @@ ensure_home_privacy_baseline
 is_tui_invocation() {
   if [ "$#" -eq 0 ]; then return 0; fi
   case "$1" in
-    tui|-c|--continue|-r|--resume|-h|--help|--subagents|--no-subagents) return 0 ;;
+    tui|-c|--continue|-r|--resume|-p|--preset|--preset=*|-h|--help|--subagents|--no-subagents) return 0 ;;
     --profile) [[ "\${2:-}" == "tui" ]] && return 0 ;;
     --profile=tui) return 0 ;;
   esac
@@ -315,7 +315,7 @@ if is_tui_invocation "$@"; then
   set -- "\${args[@]}"
 fi
 
-if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" || "$1" == "-h" || "$1" == "--help" ]]; then
+if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" || "$1" == "-p" || "$1" == "--preset" || "$1" == --preset=* || "$1" == "-h" || "$1" == "--help" ]]; then
   ensure_tui_profile
   set -- tui "$@"
 elif [[ "$1" == "tui" ]] || [[ "$1" == "--profile" && "\${2:-}" == "tui" ]] || [[ "$1" == "--profile=tui" ]]; then
@@ -531,6 +531,7 @@ async function main() {
   await run(tsdownBin, [
     join(tuiDir, 'src', 'index.ts'),
     join(tuiDir, 'src', 'web-config.ts'),
+    join(tuiDir, 'src', 'web-presets.ts'),
     '--no-config',
     '--no-dts',
     '--format', 'esm',
@@ -559,6 +560,7 @@ async function main() {
     exports: {
       '.': './dist/index.mjs',
       './web-config': './dist/web-config.mjs',
+      './web-presets': './dist/web-presets.mjs',
       './cordis.patch.yml': './cordis.patch.yml',
       './package.json': './package.json',
     },

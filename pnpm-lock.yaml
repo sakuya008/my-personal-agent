@@ -21802,6 +21802,9 @@ importers:
 
   plugins/tui:
     dependencies:
+      '@deepseek-ai/dsh-cordis-host-runner':
+        specifier: workspace:*
+        version: link:../../packages/extensions/cordis-host-runner
       '@deepseek-ai/dsh-mcp-manager':
         specifier: workspace:*
         version: link:../../packages/mcp/mcp-manager
@@ -21811,15 +21814,6 @@ importers:
       '@deepseek-ai/dsh-skill-office':
         specifier: workspace:*
         version: link:../../packages/skill/skill-office
-      '@deepseek-ai/dsh-time-context':
-        specifier: workspace:*
-        version: link:../../packages/context/time-context
-      '@deepseek-ai/dsh-tool-ask-user':
-        specifier: workspace:*
-        version: link:../../packages/interaction/tool-ask-user
-      '@deepseek-ai/dsh-tool-document':
-        specifier: workspace:*
-        version: link:../../packages/document/tool-document
       '@deepseek-ai/dsh-workspace-changes':
         specifier: workspace:*
         version: link:../../packages/deliverables/workspace-changes
@@ -21845,6 +21839,9 @@ importers:
       '@deepseek-ai/dsh-agent-default-model':
         specifier: workspace:*
         version: link:../../packages/core/agent-default-model
+      '@deepseek-ai/dsh-agent-preset-registry':
+        specifier: workspace:*
+        version: link:../../packages/preset/agent-preset-registry
       '@deepseek-ai/dsh-attachment':
         specifier: workspace:*
         version: link:../../packages/attachment/attachment
@@ -21884,6 +21881,9 @@ importers:
       '@deepseek-ai/dsh-skill':
         specifier: workspace:*
         version: link:../../packages/skill/skill
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: workspace:*
+        version: link:../../packages/core/system-prompt
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:*
         version: link:../../packages/llm/token-meter

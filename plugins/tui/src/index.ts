@@ -29,14 +29,15 @@ export const name = 'tui-app'
 /** Core services required before the first Agent can be created. */
 export const inject = ['agentDefaultModel', 'agents', 'sessions']
 
-const USAGE = `Usage: cap [--continue | --resume <session-id>] [--subagents | --no-subagents]
+const USAGE = `Usage: cap [--continue | --resume <session-id>] [--preset <id>] [--subagents | --no-subagents]
 
 Interactive terminal UI for Captura.
 
   -c, --continue        resume the newest conversation in this directory
   -r, --resume <id>     resume the conversation with this session id
-  --subagents           enable subagent and workflow delegation tools
-  --no-subagents        disable subagent tools (default, matching Web nosub)
+  --preset <id>         start with a specific Agent preset (default follows Web)
+  --subagents           prefer standard mode with subagent tools over nosub
+  --no-subagents        prefer nosub mode without subagent tools
   -h, --help            show this help
 `
 
@@ -51,6 +52,7 @@ export const HISTORY_LIMIT = 500
  */
 export function parseArgs(args: readonly string[]): StartOptions | 'help' {
   let resume: string | undefined
+  let preset: string | undefined
   let continueLatest = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
@@ -59,11 +61,17 @@ export function parseArgs(args: readonly string[]): StartOptions | 'help' {
     else if (arg === '-r' || arg === '--resume') {
       resume = args[++i]
       if (resume === undefined || resume.startsWith('-')) throw new Error('--resume needs a session id')
+    } else if (arg === '--preset' || arg === '-p') {
+      preset = args[++i]
+      if (preset === undefined || preset.startsWith('-')) throw new Error('--preset needs a preset id')
+    } else if (arg.startsWith('--preset=')) {
+      preset = arg.slice('--preset='.length)
+      if (preset === '') throw new Error('--preset needs a preset id')
     } else if (arg === '--subagents' || arg === '--no-subagents') {
       // Handled at profile boot via CAP_SUBAGENTS; accepted here so direct `dsh tui --subagents` works too.
     } else throw new Error(`unknown argument "${arg}"\n\n${USAGE}`)
   }
-  return { resume, continueLatest }
+  return { resume, continueLatest, ...(preset === undefined ? {} : { preset }) }
 }
 
 /**

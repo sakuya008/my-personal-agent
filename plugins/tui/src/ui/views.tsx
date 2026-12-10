@@ -18,6 +18,7 @@ import type {
   JobSummary,
   ModelChoice,
   PendingApproval,
+  PresetChoice,
   SessionBrowserState,
   SessionPreview,
 } from '../engine.ts'
@@ -130,7 +131,7 @@ function MarkGlyph({ cell }: { cell: MarkCell }): ReactNode {
 }
 
 /** The brand mark beside (or above, on narrower terminals) the product name, model, and working directory. */
-export function Header({ model, effort, cwd, version, background, subagentsEnabled, columns, sessionTitle = '' }: {
+export function Header({ model, effort, cwd, version, background, subagentsEnabled, agentPresetLabel = null, columns, sessionTitle = '' }: {
   model: string
   effort?: string | undefined
   cwd: string
@@ -138,6 +139,7 @@ export function Header({ model, effort, cwd, version, background, subagentsEnabl
   /** Terminal background the mark's edges blend toward. */
   background: string
   subagentsEnabled: boolean
+  agentPresetLabel?: string | null
   /** Terminal width in columns; stacks the metadata beneath the wider logo when narrow. */
   columns: number
   sessionTitle?: string
@@ -150,12 +152,15 @@ export function Header({ model, effort, cwd, version, background, subagentsEnabl
   const brandPrefix = `Captura  v${version}`
   const titleBudget = Math.min(40, metaWidth - displayWidth(brandPrefix) - 4)
   const clippedTitle = sessionTitle !== '' && titleBudget >= 6 ? clipPlainCells(sessionTitle, titleBudget) : ''
+  const modeSuffix = agentPresetLabel !== null && agentPresetLabel !== ''
+    ? ` · ${agentPresetLabel}`
+    : (subagentsEnabled ? ' · subagents' : ' · no-subagents')
   const modelLine = clipPlainCells(
-    `${model}${effort === undefined ? '' : ` · ${effort}`}${subagentsEnabled ? ' · subagents' : ' · no-subagents'}`,
+    `${model}${effort === undefined ? '' : ` · ${effort}`}${modeSuffix}`,
     metaWidth,
   )
   const cwdLine = clipPlainCells(tildePath(cwd), metaWidth)
-  const shortcutsLine = clipPlainCells('← sessions · /new · /help · ctrl+o details · shift+tab mode', metaWidth)
+  const shortcutsLine = clipPlainCells('← sessions · /preset · /new · /help · ctrl+o details · shift+tab perm', metaWidth)
   return (
     <Box flexDirection={sideBySide ? 'row' : 'column'} marginTop={1} marginBottom={1}>
       {showLogo && (
@@ -1215,6 +1220,8 @@ function contextColor(ratio: number): string {
 /** Mode badge and status flags on the left, context meter and model/hint on the right. */
 export function Footer({
   mode,
+  agentPreset = null,
+  agentPresetLabel = null,
   hint,
   model,
   contextUsage,
@@ -1228,6 +1235,8 @@ export function Footer({
   verbose,
 }: {
   mode: string | null
+  agentPreset?: string | null
+  agentPresetLabel?: string | null
   hint: string | null
   model: string
   contextUsage: ContextUsage | null
@@ -1244,6 +1253,9 @@ export function Footer({
   const ratio = validContext === null ? 0 : Math.min(1, validContext.used / validContext.limit)
   const pct = Math.round(ratio * 100)
   const showTitleInFooter = sessionTitle !== '' && maxCols >= 112
+  const presetBadge = agentPresetLabel !== null && agentPresetLabel !== ''
+    ? clipPlainCells(agentPresetLabel, maxCols >= 100 ? 22 : 14)
+    : (agentPreset !== null && agentPreset !== '' ? clipPlainCells(agentPreset, 14) : '')
   return (
     <Box justifyContent="space-between" gap={2} paddingX={1} flexShrink={0}>
       <Box flexShrink={1}>
@@ -1254,6 +1266,7 @@ export function Footer({
               <Text color={theme.dim}> (shift+tab)</Text>
             </>
           )}
+          {presetBadge !== '' && <Text color={theme.beam}>  [{presetBadge}]</Text>}
           {planActive && <Text color={theme.cell} bold>  [PLAN]</Text>}
           {goal !== null && <Text color={theme.beam}>  [GOAL {goal.rounds}/{goal.maxRounds}]</Text>}
           {activeJobs > 0 && <Text color={theme.warn}>  [{activeJobs} {activeJobs === 1 ? 'job' : 'jobs'}]</Text>}
@@ -1285,6 +1298,54 @@ export function Footer({
             )}
         </Text>
       </Box>
+    </Box>
+  )
+}
+
+/** Interactive Agent preset selector opened by `/preset`. */
+export function PresetPicker({ choices, selected, currentPreset, locked, maxCols = 100 }: {
+  choices: readonly PresetChoice[]
+  selected: number
+  currentPreset: string | null
+  locked: boolean
+  maxCols?: number
+}): ReactNode {
+  const active = choices[selected]
+  const descWidth = Math.max(24, maxCols - 6)
+  return (
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={theme.beam} paddingX={1}>
+      <Text bold color={theme.beam}>
+        Select Agent preset mode
+        {locked && <Text color={theme.dim}> (current session locked · enter starts a new conversation)</Text>}
+      </Text>
+      <Text> </Text>
+      {choices.map((item, index) => {
+        const isSelected = index === selected
+        const isCurrent = item.id === currentPreset
+        const broken = item.broken !== undefined
+        return (
+          <Text key={item.id} color={broken ? theme.error : (isSelected ? theme.beam : theme.text)}>
+            {isSelected ? '❯ ' : '  '}
+            {item.label}
+            <Text color={theme.dim}> ({item.id})</Text>
+            {item.isDefault && <Text color={theme.cell}> [default]</Text>}
+            {isCurrent && <Text color={theme.ok}> ✓</Text>}
+            {broken && <Text color={theme.error}> [unavailable]</Text>}
+          </Text>
+        )
+      })}
+      {active !== undefined && (active.broken !== undefined || active.description !== '') && (
+        <>
+          <Text> </Text>
+          <Text color={active.broken !== undefined ? theme.error : theme.dim} wrap="truncate-end">
+            {clipPlainCells(active.broken ?? active.description, descWidth)}
+          </Text>
+        </>
+      )}
+      <Text> </Text>
+      <Text color={theme.dim}>
+        ↑/↓ select preset · enter {locked ? 'switch (new conversation)' : 'apply'} · esc cancel
+      </Text>
     </Box>
   )
 }

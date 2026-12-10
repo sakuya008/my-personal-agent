@@ -41,7 +41,7 @@ export TSX_TSCONFIG_PATH="$repo/tsconfig.json"
 is_tui_invocation() {
   if [ "$#" -eq 0 ]; then return 0; fi
   case "$1" in
-    tui|-c|--continue|-r|--resume|-h|--help|--subagents|--no-subagents) return 0 ;;
+    tui|-c|--continue|-r|--resume|-p|--preset|--preset=*|-h|--help|--subagents|--no-subagents) return 0 ;;
     --profile) [[ "${2:-}" == "tui" ]] && return 0 ;;
     --profile=tui) return 0 ;;
   esac
@@ -67,7 +67,7 @@ if is_tui_invocation "$@"; then
 fi
 
 # Bare `cap` (or TUI resume/help flags) opens the terminal UI (the tui profile with my-personal-agent-tui).
-if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" || "$1" == "-h" || "$1" == "--help" ]]; then
+if [ "$#" -eq 0 ] || [[ "$1" == "-c" || "$1" == "--continue" || "$1" == "-r" || "$1" == "--resume" || "$1" == "-p" || "$1" == "--preset" || "$1" == --preset=* || "$1" == "-h" || "$1" == "--help" ]]; then
   set -- tui "$@"
 fi
 

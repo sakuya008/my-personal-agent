@@ -1,13 +1,14 @@
 /**
  * Shared configuration reader: lets the TUI bundle inherit model routes (`llm-pi-ai`), default
  * model selection (`agent-default-model`), MCP servers (`mcp-manager` and standalone
- * `@deepseek-ai/dsh-mcp-manager/server` rows), and the no-subagent preference from
- * `$DSH_HOME/profiles/web/cordis.patch.yml` so changes made in the Web Settings UI automatically
- * take effect in `cap` without duplicating config.
+ * `@deepseek-ai/dsh-mcp-manager/server` rows), and Agent preset registry defaults
+ * (`agent-preset-registry`) from `$DSH_HOME/profiles/web/cordis.patch.yml` so changes made in the
+ * Web Settings UI automatically take effect in `cap` without duplicating config.
  * @module my-personal-agent-tui/web-config
  */
 
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
 
@@ -147,6 +148,65 @@ export function readWebMcpConfig(dshHome: string): { readonly servers?: Record<s
     }
   }
   return Object.keys(servers).length > 0 ? { servers } : {}
+}
+
+/**
+ * Read the Web profile's `agent-preset-registry` configuration (`default` and `selectedDefault`).
+ * Always returns a config object with a valid `default` fallback (`'standard'`).
+ * @param dshHome - active `$DSH_HOME` root directory.
+ * @returns config object suitable for `agent-preset-registry`.
+ */
+export function readWebAgentPresetRegistryConfig(
+  dshHome: string,
+): { readonly default: string; readonly selectedDefault?: string } {
+  const raw = readWebRowConfig<{ default?: unknown; selectedDefault?: unknown }>(
+    dshHome,
+    'agent-preset-registry',
+    {},
+  )
+  const baseDefault = typeof raw.default === 'string' && raw.default.trim() !== ''
+    ? raw.default.trim()
+    : 'standard'
+  const selectedDefault = typeof raw.selectedDefault === 'string' && raw.selectedDefault.trim() !== ''
+    ? raw.selectedDefault.trim()
+    : undefined
+  return selectedDefault === undefined
+    ? { default: baseDefault }
+    : { default: baseDefault, selectedDefault }
+}
+
+/**
+ * Resolve the Web profile's effective default Agent preset ID (`selectedDefault` > `default` > `'standard'`).
+ * @param dshHome - active `$DSH_HOME` root directory.
+ * @returns effective default Agent preset ID.
+ */
+export function readWebDefaultPresetId(dshHome: string): string {
+  const cfg = readWebAgentPresetRegistryConfig(dshHome)
+  return cfg.selectedDefault ?? cfg.default
+}
+
+/**
+ * Check whether an optional plugin package can be resolved from `baseUrl` or the CLI entry point.
+ * Used by `cordis.patch.yml` so standalone TUI installs cleanly skip optional host plugins absent
+ * from a minimal `dsh-base` installation.
+ * @param baseUrl - Cordis patch resolution base URL.
+ * @param specifier - package specifier to probe (e.g. `'@deepseek-ai/dsh-cordis-host-runner'`).
+ * @returns `true` when the package can be resolved.
+ */
+export function hasOptionalPackage(baseUrl: string | undefined, specifier: string): boolean {
+  const bases: string[] = []
+  if (typeof baseUrl === 'string' && baseUrl !== '') bases.push(baseUrl)
+  if (typeof process.argv[1] === 'string' && process.argv[1] !== '') bases.push(process.argv[1])
+  bases.push(import.meta.url)
+  for (const base of bases) {
+    try {
+      createRequire(base).resolve(specifier)
+      return true
+    } catch {
+      // Try next base.
+    }
+  }
+  return false
 }
 
 /**

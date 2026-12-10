@@ -8,11 +8,12 @@ Captura 的终端界面，以 dsh 插件组合包的形式安装到 `tui` profil
 # 在仓库根目录；需要 PATH 上有 pnpm
 cap plugin --profile tui add ./plugins/tui
 cap                    # 不带参数即进入终端界面，等同 cap tui
+cap --preset <id>      # 指定初始 Agent 预设模式（默认自动跟随 Web 端默认模式）
 cap --continue         # 恢复本目录最近一段对话（也可用 cap -c）
 cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 ```
 
-插件以 `link:` 方式安装，修改 `src/` 后重启即生效。profile 位于 `$DSH_HOME/profiles/tui`，组合包为 `@deepseek-ai/dsh-base` 加本插件；模型路由（`llm-pi-ai`）、默认模型（`agent-default-model`）、MCP 服务（`mcp-manager`）与无子代理默认偏好由 `src/web-config.ts` 自动继承自 `$DSH_HOME/profiles/web/cordis.patch.yml`，网页端设置页修改后重启 `cap` 即可生效。会话与网页端共用 `$DSH_HOME/sessions`。
+插件以 `link:` 方式安装，修改 `src/` 后重启即生效。profile 位于 `$DSH_HOME/profiles/tui`，组合包为 `@deepseek-ai/dsh-base` 加本插件；模型路由（`llm-pi-ai`）、默认模型（`agent-default-model`）、MCP 服务（`mcp-manager`）以及 Agent 预设列表与默认模式（`agent-preset-registry`）由 `src/web-config.ts` 与 `src/web-presets.ts` 自动继承自 Web 端及 `$DSH_HOME/profiles/web/cordis.patch.yml`，网页端修改默认模式后启动或 `/new` 新建会话即可自动跟随。会话与网页端共用 `$DSH_HOME/sessions`。
 
 ## 功能
 
@@ -26,7 +27,7 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | 图片查看 | `/view`（别名 `/img`、`/image`、`/open`）打开分栏图片画廊，支持 TrueColor 像素预览并一键调起系统看图器打开高清原图 |
 | 审批 | 工具需要提权时在原位以统一钢蓝 `⚠︎` 卡片展示具体命令/路径参数并提问：1/y 允许一次，2/n/Esc 拒绝（支持并发工具队列不死锁） |
 | 提问 | 回答 agent 的提问（`tool-ask-user` 与 `user-questions`），支持模型主动发起单选/多选/自由回复，以及计划模式的计划审批 |
-| 底栏 | 权限模式（Shift+Tab 循环切换）、`[PLAN]` / `[GOAL]` / `[jobs]` / `[mcp! N]` / `[N img · /view]` / `[verbose]` 状态徽章、宽屏会话标题、实时上下文占用（`ctx 已用/上限 (%)`，压缩后即时回落）、模型名或按键提示；配色随 Omarchy 浅/深色主题自动适配 |
+| 底栏 | 权限模式（Shift+Tab 循环切换）、当前 Agent 预设模式徽章（`/preset` 切换）、`[PLAN]` / `[GOAL]` / `[jobs]` / `[mcp! N]` / `[N img · /view]` / `[verbose]` 状态徽章、宽屏会话标题、实时上下文占用（`ctx 已用/上限 (%)`，压缩后即时回落）、模型名或按键提示；配色随 Omarchy 浅/深色主题自动适配 |
 
 | 按键 | 作用 |
 |---|---|
@@ -42,7 +43,7 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | Ctrl+C | 清空输入与待发送附件；均为空时运行中则中断，空闲时连按两次退出 |
 | Ctrl+D | 退出 |
 
-内置命令：`/new`（清屏新建会话）、`/sessions`（别名 `/history`、`/resume`，分栏查看与切换历史会话）、`/prev`（切回上一会话）、`/rename <标题>`（重命名当前会话）、`/fork`（从当前上下文分叉新会话）、`/model [名称|强度]`（交互式切换模型与推理强度）、`/mode [名称]`、`/mcp [probe|restart <名>]`（查看、探测或重启 MCP 服务）、`/diff [序号|文件]`（查看彩色统一 Diff）、`/usage`（查看会话累计 Token 与缓存命中率）、`/context`（拆解上下文占比）、`/file [路径...|clear]`（别名 `/attach`、`/paste`）、`/view [编号|latest|路径]`（别名 `/img`、`/image`、`/open`，预览图片或用系统看图器打开）、`/copy [code]`（复制最后回复或代码块）、`/help`、`/export [路径]`（导出对话为 Markdown）、`/skills`（列出已安装技能，直接输入 `/<技能名>` 可触发）、`/jobs [tail|kill <id>]`（查看、追踪输出或终止后台任务）、`/steer <消息>`、`/queue [消息|clear]`、`/exit`；dsh 命令注册表里的命令（`/plan`、`/goal`、`/compact`、`/permission`）照常执行，还没有会话时会先创建会话。默认跟随 Web 的无子代理模式（`no-subagents`），启动时加 `cap --subagents` 可临时启用子代理与工作流工具。
+内置命令：`/new`（清屏新建会话）、`/sessions`（别名 `/history`、`/resume`，分栏查看与切换历史会话）、`/prev`（切回上一会话）、`/rename <标题>`（重命名当前会话）、`/fork`（从当前上下文分叉新会话）、`/preset [id|名称]`（交互式切换与 Web 同步的 Agent 预设模式：标准/无子代理/PTC/极简/创造及自定义模式）、`/model [名称|强度]`（交互式切换模型与推理强度）、`/mode [名称]`（查看或切换权限模式 / Agent 预设模式）、`/mcp [probe|restart <名>]`（查看、探测或重启 MCP 服务）、`/diff [序号|文件]`（查看彩色统一 Diff）、`/usage`（查看会话累计 Token 与缓存命中率）、`/context`（拆解上下文占比）、`/file [路径...|clear]`（别名 `/attach`、`/paste`）、`/view [编号|latest|路径]`（别名 `/img`、`/image`、`/open`，预览图片或用系统看图器打开）、`/copy [code]`（复制最后回复或代码块）、`/help`、`/export [路径]`（导出对话为 Markdown）、`/skills`（列出已安装技能，直接输入 `/<技能名>` 可触发）、`/jobs [tail|kill <id>]`（查看、追踪输出或终止后台任务）、`/steer <消息>`、`/queue [消息|clear]`、`/exit`；dsh 命令注册表里的命令（`/plan`、`/goal`、`/compact`、`/permission`）照常执行，还没有会话时会先创建会话。默认自动跟随 Web 端 `agent-preset-registry` 的默认模式（启动时也支持 `cap --preset <id>` 临时指定）。
 
 会话在发出第一条消息时才创建，只打开界面不会留下空会话。退出时清除输入框并打印恢复命令。界面运行期间 console 输出写入 `$DSH_HOME/logs/tui.log`，输入历史保存在 `$DSH_HOME/tui-history.json`。
 
@@ -55,7 +56,8 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | `src/attachments.ts` | 图片魔数识别、拖放与路径解析、Wayland/X11 剪贴板读取 |
 | `src/images.ts` | 24-bit TrueColor 半块（`▀`）图片渲染、本地图片路径提取与系统看图器启动 |
 | `src/workspace.ts` | 工作区 `@` 文件模糊搜索、代码块提取与 Wayland/X11 剪贴板写入 |
-| `src/web-config.ts` | 自动从 Web profile 继承模型路由、默认模型、MCP 配置与无子代理偏好 |
+| `src/web-config.ts` | 自动从 Web profile 继承模型路由、默认模型、MCP 配置与 Agent 预设默认设置 |
+| `src/web-presets.ts` | 加载 Web 内置预设与 `$DSH_HOME/profiles/web/cordis.patch.yml` 自定义预设到 `agent-preset-registry` |
 | `src/ui/App.tsx` | 布局与全局按键 |
 | `src/ui/views.tsx` | 头部、对话条目、运行状态、底栏、审批框、恢复列表 |
 | `src/ui/input.tsx` | 输入框 |

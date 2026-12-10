@@ -1,20 +1,13 @@
 # The my-personal-agent-tui bundle patch: an interactive terminal front end directly over
-# dsh-base. It mounts no Host, HTTP server, Web runtime, or browser plugin. The
-# tui-app row renders an Ink application on the controlling terminal, creates or
-# resumes one Agent through the core registry, and answers approval and user-question
-# requests in place.
+# dsh-base. It mounts no Host, HTTP server, Web runtime, or browser plugin. Like dsh-web-app,
+# the agent plane sits behind `agent-preset-registry` so TUI can switch between the exact same
+# Agent presets as Web (`standard`, `ptc`, `minimal`, `cordis`, and any custom presets in
+# `$DSH_HOME/profiles/web/cordis.patch.yml`) while automatically inheriting Web's default preset.
 
 - id: system-prompt
   config:
     personaPrefix: >-
       You are a coding agent powered by the {{model}} model.
-    personaSuffix: >-
-      When creating files, reports, scripts, caches, or artifacts for a new standalone task in a
-      general workspace directory (such as ~/Work), create a single descriptive subfolder inside the
-      current workspace (e.g., `./<task-slug>/`) and keep all outputs and temporary files for that
-      task inside it. Do not scatter loose files at the workspace root or create task folders
-      directly in the user's home directory (`~`) unless the user explicitly asks to. When working
-      inside an existing project repository, follow that project's directory structure instead.
 
 # Inherit model routes and default model from `$DSH_HOME/profiles/web/cordis.patch.yml` so changes
 # saved in the Web Settings → Models page automatically apply to `cap`. Profile-level overrides in
@@ -41,51 +34,78 @@
         model: 'local',
       })
 
-# Resume reads the registry's projection. An earlier bundle may supply its default.
-- id: agent-preset-registry
-  disabled: false
+# ── Move the agent plane behind Agent presets (mirroring dsh-web-app) ──────────
+- id: tool-plugin-manager
+  disabled: true
 
-# Match Web's no-subagent default (`selectedDefault: nosub`) unless explicitly enabled via
-# `cap --subagents` (or `CAP_SUBAGENTS=1`).
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true
+
+- id: tool-jobs
+  disabled: true
+
+- id: tool-fs
+  disabled: true
+
+- id: tool-fs-search
+  disabled: true
+
+- id: skill-filesystem
+  disabled: true
+
+- id: tool-skill
+  disabled: true
+
+- id: command-goal
+  disabled: true
+
+- id: tool-goal
+  disabled: true
+
+- id: plan-mode
+  disabled: true
+
+- id: compaction-basic
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+- id: tool-result-pruner
+  disabled: true
+
 - id: tool-subagent-control
-  disabled: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+  disabled: true
 
 - id: tool-subagent
-  disabled: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+  disabled: true
 
 - id: tool-subagent-fork
-  disabled: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+  disabled: true
 
 - id: workflow-ptc
-  disabled: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+  disabled: true
 
 - id: tool-workflow
-  disabled: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+  disabled: true
 
-- id: tool-agent-team
-  disabled: !!js >-
+- id: agent-instructions
+  disabled: true
+
+- id: tool-todo
+  disabled: true
+
+# Enable the Agent preset registry and inherit Web's default & selectedDefault.
+- id: agent-preset-registry
+  disabled: false
+  config: !!js >-
     process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .isSubagentsDisabled(dshHomePath())
+      .readWebAgentPresetRegistryConfig(dshHomePath())
 
 - insert:
-    # Interactive multiple-choice / free-text questions from the agent (paired with TUI QuestionPrompt).
-    - id: tool-ask-user
-      name: '@deepseek-ai/dsh-tool-ask-user'
-
-    # Current local date/time in system context, matching Web presets.
-    - id: time-context
-      name: '@deepseek-ai/dsh-time-context'
-
     # Shared MCP server fleet, inheriting servers configured in the Web profile.
     - id: mcp-manager
       name: '@deepseek-ai/dsh-mcp-manager'
@@ -105,12 +125,21 @@
       config:
         pythonEnvironment: user
 
-    - id: tool-document
-      name: '@deepseek-ai/dsh-tool-document'
+    # Host inspection registry required by `tool-cordis` inside Web presets (`standard`, `cordis`, `nosub`).
+    # Automatically disabled on minimal standalone `dsh-base` installs where this package is absent.
+    - id: cordis-host-runner
+      name: '@deepseek-ai/dsh-cordis-host-runner'
+      disabled: !!js >-
+        !process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+          .hasOptionalPackage(baseUrl, '@deepseek-ai/dsh-cordis-host-runner')
 
     # Per-turn git + file-tool changed-file summaries displayed at turn end.
     - id: workspace-changes
       name: '@deepseek-ai/dsh-workspace-changes'
+
+    # Load all shipped Web presets + custom Web profile presets into `agent-preset-registry`.
+    - id: tui-web-presets
+      name: my-personal-agent-tui/web-presets
 
     - id: tui-app
       name: my-personal-agent-tui

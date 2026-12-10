@@ -29,6 +29,7 @@ import {
   InboxDock,
   ItemView,
   ModelPicker,
+  PresetPicker,
   projectTranscript,
   QuestionPrompt,
   SessionBrowser,
@@ -42,7 +43,7 @@ import {
 /** Wait for window-manager resize animations to settle before clearing and replaying the screen. */
 const RESIZE_REPAINT_DELAY_MS = 120
 
-type ActiveModal = 'approval' | 'question' | 'model' | 'image' | 'session' | null
+type ActiveModal = 'approval' | 'question' | 'model' | 'preset' | 'image' | 'session' | null
 
 interface AppProps {
   readonly engine: TuiEngine
@@ -85,6 +86,7 @@ export function App({
   const [questionChoice, setQuestionChoice] = useState(0)
   const [modelChoice, setModelChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
+  const [presetChoice, setPresetChoice] = useState(0)
   const [imageChoice, setImageChoice] = useState<number | null>(null)
   const [sessionChoice, setSessionChoice] = useState(0)
   const [previewScroll, setPreviewScroll] = useState(0)
@@ -138,11 +140,13 @@ export function App({
       ? 'question'
       : state.modelChoices !== null
         ? 'model'
-        : state.imageViewer !== null
-          ? 'image'
-          : state.sessionBrowser !== null
-            ? 'session'
-            : null
+        : state.presetChoices !== null
+          ? 'preset'
+          : state.imageViewer !== null
+            ? 'image'
+            : state.sessionBrowser !== null
+              ? 'session'
+              : null
   const picking = activeModal !== null
 
   useEffect(() => { setApprovalChoice(0) }, [state.approval])
@@ -258,6 +262,13 @@ export function App({
     const eIdx = state.effort === undefined ? -1 : efforts.findIndex(level => String(level) === state.effort)
     setEffortIndex(eIdx >= 0 ? eIdx : Math.max(0, efforts.length - 1))
   }, [state.modelChoices, state.provider, state.model, state.effort])
+
+  useEffect(() => {
+    const presets = state.presetChoices
+    if (presets === null || presets.length === 0) return
+    const currentIdx = presets.findIndex(item => item.id === state.agentPreset)
+    setPresetChoice(currentIdx >= 0 ? currentIdx : 0)
+  }, [state.presetChoices, state.agentPreset])
 
   useEffect(() => {
     setQuestionChoice(0)
@@ -527,6 +538,23 @@ export function App({
       }
       return
     }
+    if (activeModal === 'preset' && state.presetChoices !== null) {
+      const presets = state.presetChoices
+      if (presets.length === 0) {
+        if (key.escape || (key.ctrl && input === 'c')) void engine.selectPreset(undefined)
+        return
+      }
+      const safeIdx = Math.min(presetChoice, presets.length - 1)
+      const active = presets[safeIdx]
+      if (key.upArrow) setPresetChoice((safeIdx + presets.length - 1) % presets.length)
+      else if (key.downArrow) setPresetChoice((safeIdx + 1) % presets.length)
+      else if (key.return && active !== undefined) {
+        void engine.selectPreset(active).catch((error: unknown) => { engine.reportError(error) })
+      } else if (key.escape || (key.ctrl && input === 'c')) {
+        void engine.selectPreset(undefined)
+      }
+      return
+    }
     if (activeModal === 'image' && state.imageViewer !== null) {
       const images = state.imageViewer.images
       const safeSelected = effectiveImageIndex
@@ -630,6 +658,7 @@ export function App({
                 version={version}
                 background={background}
                 subagentsEnabled={state.subagentsEnabled}
+                agentPresetLabel={state.agentPresetLabel}
                 columns={termCols}
                 sessionTitle={state.sessionTitle}
               />
@@ -703,6 +732,15 @@ export function App({
             currentModel={state.model}
           />
         )}
+        {activeModal === 'preset' && state.presetChoices !== null && (
+          <PresetPicker
+            choices={state.presetChoices}
+            selected={Math.min(presetChoice, Math.max(0, state.presetChoices.length - 1))}
+            currentPreset={state.agentPreset}
+            locked={state.agentPresetLocked}
+            maxCols={dynamicMaxWidth}
+          />
+        )}
         {activeModal === 'question' && state.question !== null && activeQuestion !== undefined && (
           <QuestionPrompt
             item={activeQuestion}
@@ -761,6 +799,8 @@ export function App({
           />
           <Footer
             mode={state.mode}
+            agentPreset={state.agentPreset}
+            agentPresetLabel={state.agentPresetLabel}
             hint={hint}
             model={state.model}
             contextUsage={state.contextUsage}
