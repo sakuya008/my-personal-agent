@@ -1217,12 +1217,16 @@ function contextColor(ratio: number): string {
   return theme.dim
 }
 
+/** Tone for temporary footer hints (warn for alerts/exit arming, info for quiet confirmations). */
+export type FooterHintTone = 'warn' | 'info'
+
 /** Mode badge and status flags on the left, context meter and model/hint on the right. */
 export function Footer({
   mode,
   agentPreset = null,
   agentPresetLabel = null,
   hint,
+  hintTone = 'warn',
   model,
   contextUsage,
   planActive,
@@ -1238,6 +1242,7 @@ export function Footer({
   agentPreset?: string | null
   agentPresetLabel?: string | null
   hint: string | null
+  hintTone?: FooterHintTone
   model: string
   contextUsage: ContextUsage | null
   planActive: boolean
@@ -1278,7 +1283,7 @@ export function Footer({
       <Box flexShrink={1}>
         <Text wrap="truncate-end">
           {hint !== null
-            ? <Text color={theme.warn}>{hint}</Text>
+            ? <Text color={hintTone === 'info' ? theme.cell : theme.warn}>{hint}</Text>
             : (
               <>
                 {showTitleInFooter && (

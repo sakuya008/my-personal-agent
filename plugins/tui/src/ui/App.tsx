@@ -9,6 +9,7 @@
 import { Box, Static, useInput, usePaste, useWindowSize } from 'ink'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { AskUserQuestionAnswerItem } from '@deepseek-ai/dsh-user-questions'
+import { formatClipboardCopyHint, startClipboardWatcher } from '../clipboard-watch.ts'
 import type { TuiEngine } from '../engine.ts'
 import { HISTORY_LIMIT } from '../index.ts'
 import { PromptInput } from './input.tsx'
@@ -23,6 +24,7 @@ import {
   DetailPanel,
   detailPanelLayout,
   Footer,
+  type FooterHintTone,
   Header,
   ImageViewer,
   imageViewerPreviewBounds,
@@ -53,6 +55,7 @@ interface AppProps {
   readonly initialHistory: readonly string[]
   readonly onPersistHistory: (entries: readonly string[]) => void
   readonly onClearScreen?: (preserveScrollback?: boolean) => void
+  readonly watchClipboard?: boolean
   readonly onExit: () => void
 }
 
@@ -70,6 +73,7 @@ export function App({
   initialHistory,
   onPersistHistory,
   onClearScreen,
+  watchClipboard = false,
   onExit,
 }: AppProps): ReactNode {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
@@ -95,7 +99,7 @@ export function App({
   const [detailShowAll, setDetailShowAll] = useState(false)
   const [detailFocus, setDetailFocus] = useState<DetailFocus>('list')
 
-  const [hint, setHint] = useState<string | null>(null)
+  const [hint, setHint] = useState<{ readonly text: string; readonly tone: FooterHintTone } | null>(null)
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const exitArmed = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const menuOpenRef = useRef(false)
@@ -293,14 +297,24 @@ export function App({
     setCustom(null)
   }
 
-  const flash = (text: string, ms = 2000): void => {
+  const flash = useCallback((text: string, ms = 2000, tone: FooterHintTone = 'warn'): void => {
     if (hintTimerRef.current !== undefined) clearTimeout(hintTimerRef.current)
-    setHint(text)
+    setHint({ text, tone })
     hintTimerRef.current = setTimeout(() => {
       hintTimerRef.current = undefined
       setHint(null)
     }, ms)
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!watchClipboard) return
+    const watcher = startClipboardWatcher({
+      onCopy: ({ chars }) => {
+        flash(formatClipboardCopyHint(chars), 2500, 'info')
+      },
+    })
+    return () => { watcher.stop() }
+  }, [watchClipboard, flash])
 
   const recordHistory = (text: string): void => {
     if (text.trim() === '') return
@@ -801,7 +815,8 @@ export function App({
             mode={state.mode}
             agentPreset={state.agentPreset}
             agentPresetLabel={state.agentPresetLabel}
-            hint={hint}
+            hint={hint?.text ?? null}
+            hintTone={hint?.tone ?? 'warn'}
             model={state.model}
             contextUsage={state.contextUsage}
             planActive={state.planActive}

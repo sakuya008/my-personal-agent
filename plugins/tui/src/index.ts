@@ -203,6 +203,7 @@ export function apply(ctx: Context): void {
       initialHistory,
       onPersistHistory: persistHistory,
       onClearScreen: clearScreen,
+      watchClipboard: true,
       onExit: quit,
     }),
     {
