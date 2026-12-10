@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest'
+import { SUPERVISOR_DEFAULTS, SupervisorCore, formatDuration } from '@deepseek-ai/dsh-subagent-supervisor'
+import type { BoardCapacity, BoardTask, SupervisorSettings } from '@deepseek-ai/dsh-subagent-supervisor'
+
+/**
+ * Decision suite for the supervisor's bookkeeping: held waits with and
+ * without a task board, watchdog reports, and review reminders, driven
+ * through fake runtime facts and a manual clock.
+ */
+
+interface Fixture {
+  core: SupervisorCore
+  clock: { now: number }
+  settings: SupervisorSettings
+  board: { tasks: BoardTask[] | undefined }
+  capacity: { value: BoardCapacity | undefined }
+}
+
+function fixture(overrides: Partial<SupervisorSettings> = {}): Fixture {
+  const clock = { now: 1_000_000 }
+  const settings = { ...SUPERVISOR_DEFAULTS, ...overrides }
+  const board: Fixture['board'] = { tasks: undefined }
+  const capacity: Fixture['capacity'] = { value: { running: 1, limit: 1 } }
+  const core = new SupervisorCore({
+    now: () => clock.now,
+    settings: () => settings,
+    board: () => board.tasks,
+    capacity: () => capacity.value,
+  })
+  return { core, clock, settings, board, capacity }
+}
+
+function start(core: SupervisorCore, runId = 'run-1', childId = 'child-1', label = 'researcher'): void {
+  core.childStarted({ runId, childId, parentId: 'lead', label })
+}
+
+const task = (id: string, subject: string, extra: Partial<BoardTask> = {}): BoardTask =>
+  ({ id, subject, status: 'pending', ready: true, ...extra })
+
+describe('wait guard without a task board', () => {
+  it('allows waits while no child runs', () => {
+    const { core } = fixture()
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('holds the first idle wait per child, then lets the next one through', () => {
+    const { core, clock } = fixture()
+    start(core)
+    clock.now += 65_000
+    const first = core.evaluateWait('lead')
+    expect(first.kind).toBe('deny')
+    if (first.kind !== 'deny') return
+    expect(first.mode).toBe('guard')
+    expect(first.reason).toContain('wait_agent was held by the subagent supervisor')
+    expect(first.reason).toContain('- researcher (1m 05s, 0 steps, 0 compactions)')
+    expect(first.reason).toContain('Subagent slots in use: 1/1.')
+    expect(first.reason).toContain('timeout_ms such as 300000')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('allows the wait when the parent did its own work since the child started', () => {
+    const { core } = fixture()
+    start(core)
+    core.workDone('lead')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('holds again for a newly started child', () => {
+    const { core } = fixture()
+    start(core)
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+    core.workDone('lead')
+    start(core, 'run-2', 'child-2', 'writer')
+    const verdict = core.evaluateWait('lead')
+    expect(verdict.kind).toBe('deny')
+    if (verdict.kind === 'deny') expect(verdict.reason).toContain('2 subagents are still running')
+  })
+
+  it('respects maxNudgesPerChild, including 0', () => {
+    const two = fixture({ maxNudgesPerChild: 2 })
+    start(two.core)
+    expect(two.core.evaluateWait('lead').kind).toBe('deny')
+    expect(two.core.evaluateWait('lead').kind).toBe('deny')
+    expect(two.core.evaluateWait('lead').kind).toBe('allow')
+    const none = fixture({ maxNudgesPerChild: 0 })
+    start(none.core)
+    expect(none.core.evaluateWait('lead').kind).toBe('allow')
+  })
+
+  it('passes every wait when the guard or the supervisor is off', () => {
+    for (const off of [{ waitGuard: false }, { enabled: false }]) {
+      const { core } = fixture(off)
+      start(core)
+      expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    }
+  })
+
+  it('omits the capacity line when the runtime cannot report it', () => {
+    const { core, capacity } = fixture()
+    capacity.value = undefined
+    start(core)
+    const verdict = core.evaluateWait('lead')
+    expect(verdict.kind === 'deny' && verdict.reason.includes('Subagent slots')).toBe(false)
+  })
+})
+
+describe('wait guard with a task board', () => {
+  it('holds the wait and lists ready unclaimed tasks', () => {
+    const { core, board } = fixture()
+    board.tasks = [
+      task('task-1', 'Collect sources', { status: 'in_progress', ownerId: 'child-1' }),
+      task('task-2', 'Write the summary', { ready: false }),
+      task('task-3', 'Translate the glossary'),
+      task('task-4', 'Check citations'),
+    ]
+    start(core)
+    const verdict = core.evaluateWait('lead')
+    expect(verdict.kind).toBe('deny')
+    if (verdict.kind !== 'deny') return
+    expect(verdict.mode).toBe('board')
+    expect(verdict.reason).toContain('2 ready unclaimed tasks')
+    expect(verdict.reason).toContain('- task-3: Translate the glossary')
+    expect(verdict.reason).toContain('- task-4: Check citations')
+    expect(verdict.reason).not.toContain('task-2')
+    expect(verdict.reason).toContain('team_task_update (action "claim")')
+  })
+
+  it('allows the wait when every remaining task is blocked or owned', () => {
+    const { core, board } = fixture()
+    board.tasks = [
+      task('task-1', 'Collect sources', { status: 'in_progress', ownerId: 'child-1' }),
+      task('task-2', 'Write the summary', { ready: false }),
+      task('task-3', 'Done already', { status: 'completed' }),
+    ]
+    start(core)
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('does not fall back to the guard heuristic when a board exists', () => {
+    const { core, board } = fixture()
+    board.tasks = []
+    start(core)
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('caps consecutive holds, and other work resets the count', () => {
+    const { core, board } = fixture({ maxBoardDenials: 2 })
+    board.tasks = [task('task-3', 'Translate the glossary')]
+    start(core)
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+    const second = core.evaluateWait('lead')
+    expect(second.kind === 'deny' && second.reason.includes('held 2/2 in a row')).toBe(true)
+    expect(core.evaluateWait('lead').kind).toBe('allow')
+    core.workDone('lead')
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+  })
+
+  it('truncates a long list of ready tasks', () => {
+    const { core, board } = fixture()
+    board.tasks = Array.from({ length: 11 }, (_, index) => task(`task-${index + 1}`, `Item ${index + 1}`))
+    start(core)
+    const verdict = core.evaluateWait('lead')
+    expect(verdict.kind === 'deny' && verdict.reason.includes('… and 3 more')).toBe(true)
+  })
+})
+
+describe('watchdog', () => {
+  it('reports a long-running child only while the parent waits', () => {
+    const { core, clock } = fixture({ childCheckIntervalMs: 120_000 })
+    start(core)
+    clock.now += 125_000
+    expect(core.tick()).toEqual([])
+    core.waitStarted('lead')
+    const [notice, ...rest] = core.tick()
+    expect(rest).toEqual([])
+    expect(notice?.parentId).toBe('lead')
+    expect(notice?.summary).toBe('check on researcher')
+    expect(notice?.text).toContain('it has been running for 2m 05s')
+    expect(notice?.text).toContain('(check-in 1/3 for this subagent)')
+    expect(core.tick()).toEqual([])
+    clock.now += 120_000
+    expect(core.tick()[0]?.text).toContain('it has been running for 4m 05s')
+  })
+
+  it('reports step and compaction thresholds once each', () => {
+    const { core } = fixture({ childCheckIntervalMs: 0, maxChildStepsWarn: 3, maxChildCompactionsWarn: 1 })
+    start(core)
+    core.waitStarted('lead')
+    core.agentStepped('child-1')
+    core.agentStepped('child-1')
+    core.agentStepped('unrelated-agent')
+    expect(core.tick()).toEqual([])
+    core.agentStepped('child-1')
+    core.sessionCompacted('child-1')
+    const [notice] = core.tick()
+    expect(notice?.text).toContain('it has taken 3 steps; its context was compacted 1 time')
+    core.agentStepped('child-1')
+    expect(core.tick()).toEqual([])
+  })
+
+  it('stops after maxWatchdogAlertsPerChild reports', () => {
+    const { core, clock } = fixture({ childCheckIntervalMs: 1000, maxWatchdogAlertsPerChild: 2 })
+    start(core)
+    core.waitStarted('lead')
+    for (let i = 0; i < 4; i += 1) {
+      clock.now += 1000
+      core.tick()
+    }
+    clock.now += 1000
+    expect(core.tick()).toEqual([])
+  })
+
+  it('stays silent when the watchdog is off', () => {
+    const { core, clock } = fixture({ watchdog: false })
+    start(core)
+    core.waitStarted('lead')
+    clock.now += 10 * 60_000
+    expect(core.tick()).toEqual([])
+  })
+
+  it('stops reporting once the wait ends or the parent goes idle', () => {
+    const { core, clock } = fixture({ childCheckIntervalMs: 1000 })
+    start(core)
+    core.waitStarted('lead')
+    core.waitEnded('lead')
+    clock.now += 5000
+    expect(core.tick()).toEqual([])
+    core.waitStarted('lead')
+    core.waitStarted('lead')
+    core.agentIdle('lead')
+    expect(core.isWaiting('lead')).toBe(false)
+    expect(core.tick()).toEqual([])
+  })
+})
+
+describe('review reminder', () => {
+  it('asks for a substance check and flags warning signs', () => {
+    const { core, clock } = fixture({ minOutputChars: 50 })
+    start(core)
+    core.agentStepped('child-1')
+    core.sessionCompacted('child-1')
+    clock.now += 42_000
+    const run = core.childEnded('run-1', 'lead')
+    expect(run).toBeDefined()
+    if (run === undefined) return
+    const notice = core.reviewReminder(run, 'max-tokens', 'Done.')
+    expect(notice?.parentId).toBe('lead')
+    expect(notice?.summary).toBe('review researcher (warnings)')
+    expect(notice?.text).toContain('researcher finished (42s, 1 step, 1 compaction)')
+    expect(notice?.text).toContain('it stopped with "max-tokens" instead of completing')
+    expect(notice?.text).toContain('its final reply is only 5 characters')
+    expect(notice?.text).toContain('its context was compacted 1 time')
+    expect(notice?.text).toContain('instead of copying or truncating the source material')
+    expect(core.active).toBe(false)
+  })
+
+  it('flags an empty reply and omits warnings for a clean run', () => {
+    const { core } = fixture()
+    start(core)
+    const run = core.childEnded('run-1', 'lead')
+    if (run === undefined) throw new Error('run missing')
+    expect(core.reviewReminder(run, 'completed', '  ')?.text).toContain('it returned no final text')
+    const clean = core.reviewReminder(run, 'completed', 'x'.repeat(300))
+    expect(clean?.summary).toBe('review researcher')
+    expect(clean?.text).not.toContain('Warning signs')
+  })
+
+  it('returns nothing when reminders are off', () => {
+    const { core } = fixture({ enableReviewReminder: false })
+    start(core)
+    const run = core.childEnded('run-1', 'lead')
+    if (run === undefined) throw new Error('run missing')
+    expect(core.reviewReminder(run, 'completed', 'ok')).toBeUndefined()
+  })
+
+  it('ignores an end for a run it never saw', () => {
+    const { core } = fixture()
+    expect(core.childEnded('run-x', 'lead')).toBeUndefined()
+  })
+})
+
+describe('formatDuration', () => {
+  it.each([[0, '0s'], [42_000, '42s'], [187_000, '3m 07s'], [3_720_000, '1h 02m']])('%d ms renders %s', (ms, text) => {
+    expect(formatDuration(ms)).toBe(text)
+  })
+})

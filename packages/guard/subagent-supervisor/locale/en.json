@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Subagent supervisor",
+    "description": "Keep the lead agent working while subagents run, check on long-running subagents, and ask for a review of finished subagent output."
+  }
+}

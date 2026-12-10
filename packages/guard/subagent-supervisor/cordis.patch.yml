@@ -1,0 +1,17 @@
+- insert:
+    # Keep the lead working while subagents run, check on long-running
+    # subagents, and ask for a review of finished subagent output.
+    - id: subagent-supervisor
+      name: '@deepseek-ai/dsh-subagent-supervisor'
+      config:
+        enabled: true
+        waitGuard: true
+        maxNudgesPerChild: 1
+        maxBoardDenials: 3
+        watchdog: true
+        childCheckIntervalMs: 120000
+        maxChildStepsWarn: 80
+        maxChildCompactionsWarn: 1
+        maxWatchdogAlertsPerChild: 3
+        enableReviewReminder: true
+        minOutputChars: 200

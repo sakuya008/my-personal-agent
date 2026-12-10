@@ -117,6 +117,7 @@
     "@deepseek-ai/dsh-cua-bundle": "workspace:*",
     "@deepseek-ai/dsh-cua-mcp": "workspace:*",
     "@deepseek-ai/dsh-timeline": "workspace:*",
+    "@deepseek-ai/dsh-subagent-supervisor": "workspace:*",
     "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*",
     "@deepseek-ai/dsh-office-frame-forwarding-bundle": "workspace:*"
   },
