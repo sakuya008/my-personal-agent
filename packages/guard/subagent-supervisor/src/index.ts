@@ -218,14 +218,15 @@ export function apply(ctx: Context, config: Config): void {
     if (event.type === 'compaction/end' && event.data.error === undefined) core.sessionCompacted(session.id)
   })
 
-  ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle') core.agentIdle(agent.id)
-  })
+  // Admitted wait call ids per agent, so a denied call's post-execute does not
+  // end a wait that never began; an idle agent has no wait left in flight.
+  const admitted = new Map<string, Set<string>>()
 
-  // Admitted waits, keyed by agent and call id, so a denied call's
-  // post-execute does not end a wait that never began.
-  const admitted = new Set<string>()
-  const waitKey = (agentId: string, callId: string): string => `${agentId}\u0000${callId}`
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle') return
+    admitted.delete(agent.id)
+    core.agentIdle(agent.id)
+  })
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     if (exec.agent === undefined || exec.name !== 'wait_agent') return next()
@@ -233,7 +234,9 @@ export function apply(ctx: Context, config: Config): void {
     if (verdict.kind === 'deny') return { kind: 'deny', reason: verdict.reason }
     const decision = await next()
     if (decision.kind === 'allow') {
-      admitted.add(waitKey(exec.agent.id, exec.callId))
+      const calls = admitted.get(exec.agent.id) ?? new Set<string>()
+      calls.add(exec.callId)
+      admitted.set(exec.agent.id, calls)
       core.waitStarted(exec.agent.id)
     }
     return decision
@@ -242,7 +245,11 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
     if (exec.agent !== undefined) {
       if (exec.name === 'wait_agent') {
-        if (admitted.delete(waitKey(exec.agent.id, exec.callId))) core.waitEnded(exec.agent.id)
+        const calls = admitted.get(exec.agent.id)
+        if (calls?.delete(exec.callId) === true) {
+          if (calls.size === 0) admitted.delete(exec.agent.id)
+          core.waitEnded(exec.agent.id)
+        }
       } else if (!idlePatterns.some(pattern => pattern.test(exec.name))) {
         core.workDone(exec.agent.id)
       }
