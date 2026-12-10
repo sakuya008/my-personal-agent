@@ -21,6 +21,8 @@ import type {
   PresetChoice,
   SessionBrowserState,
   SessionPreview,
+  SubagentPanelState,
+  SubagentSummary,
 } from '../engine.ts'
 import { markCells, parseHex, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
@@ -187,7 +189,9 @@ export function Header({ model, effort, cwd, version, background, subagentsEnabl
 
 const TOOL_NAMES: Readonly<Record<string, string>> = {
   bash: 'Bash', read: 'Read', write: 'Write', edit: 'Edit', glob: 'Glob', grep: 'Grep',
-  web_fetch: 'Fetch', todo_write: 'Todo', subagent: 'Agent', apply_patch: 'Patch', ls: 'List',
+  web_fetch: 'Fetch', todo_write: 'Todo', subagent: 'Agent', subagent_fork: 'AgentFork',
+  wait_agent: 'WaitAgent', list_agents: 'Agents', send_message: 'Message',
+  list_subagent_models: 'AgentModels', apply_patch: 'Patch', ls: 'List',
 }
 
 /**
@@ -290,6 +294,13 @@ function firstNonEmptyLine(text: string): string {
   return ''
 }
 
+function extractSubagentDisplayTag(tool: ToolItem): string {
+  const summary = tool.summary.trim()
+  if (summary === '' || summary === tool.name) return toolTitle(tool.name)
+  const sep = summary.indexOf(' · ')
+  return sep > 0 ? summary.slice(0, sep) : clipPlainCells(summary, 24)
+}
+
 function describeActivityGroup(tools: readonly ToolItem[]): {
   readonly verb: string
   readonly subject: string
@@ -302,8 +313,36 @@ function describeActivityGroup(tools: readonly ToolItem[]): {
   const count = tools.length
   const otherCount = count - 1
   const names = new Set(tools.map(tool => tool.name))
+  const subagentTools = tools.filter(tool => tool.name === 'subagent' || tool.name === 'subagent_fork')
   const allWriteLike = [...names].every(name => name === 'write' || name === 'edit' || name === 'apply_patch')
   const allSearchLike = [...names].every(name => name === 'grep' || name === 'glob')
+
+  if (subagentTools.length === count) {
+    const tags = subagentTools.map(extractSubagentDisplayTag).join(', ')
+    return {
+      verb: isRunning ? 'Delegating' : 'Delegated',
+      subject: count === 1 ? '1 subagent' : `${count} subagents`,
+      detail: tags,
+      otherCount: 0,
+    }
+  }
+  if (subagentTools.length > 0) {
+    const tags = subagentTools.map(extractSubagentDisplayTag).join(', ')
+    const subLabel = `${subagentTools.length} ${subagentTools.length === 1 ? 'subagent' : 'subagents'}: ${tags}`
+    const otherTools = tools.filter(tool => tool.name !== 'subagent' && tool.name !== 'subagent_fork')
+    const latestOther = (otherTools.filter(tool => tool.status === 'running').at(-1) ?? otherTools.at(-1))
+    const otherDetail = latestOther === undefined
+      ? ''
+      : (latestOther.summary === latestOther.name || latestOther.summary === ''
+        ? toolTitle(latestOther.name)
+        : `${toolTitle(latestOther.name)}: ${latestOther.summary}`)
+    return {
+      verb: isRunning ? 'Running' : 'Ran',
+      subject: `${count} ${count === 1 ? 'tool' : 'tools'}`,
+      detail: otherDetail === '' ? subLabel : `${subLabel} · ${otherDetail}`,
+      otherCount: Math.max(0, otherTools.length - (latestOther === undefined ? 0 : 1)),
+    }
+  }
 
   if (names.size === 1 && latest.name === 'bash') {
     return {
@@ -1147,24 +1186,164 @@ export function DetailPanel({
   )
 }
 
-/** Compact live work strip for active Goal, Todo progress, and running background jobs. */
-export function WorkPanel({ goal, todos, jobs }: {
+/** Deterministic display order for subagents: running first (oldest first), then settled newest first. */
+export function sortSubagentsForDisplay(items: readonly SubagentSummary[]): readonly SubagentSummary[] {
+  if (items.length <= 1) return items
+  return [...items].sort((a, b) => {
+    const aRunning = a.status === 'running' ? 0 : 1
+    const bRunning = b.status === 'running' ? 0 : 1
+    if (aRunning !== bRunning) return aRunning - bRunning
+    if (aRunning === 0) return a.startedAt - b.startedAt
+    return (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)
+  })
+}
+
+function subagentElapsedText(item: SubagentSummary, now: number): string {
+  const end = item.status === 'running' ? now : (item.endedAt ?? now)
+  const seconds = Math.max(0, Math.floor((end - item.startedAt) / 1000))
+  return formatElapsed(seconds)
+}
+
+function subagentModelLabel(item: SubagentSummary): string {
+  if (item.model !== undefined && item.model !== '') return item.model
+  return 'inherited'
+}
+
+/** Exact terminal rows occupied by `WorkPanel` for dynamic viewport height budgets. */
+export function workPanelHeight(
+  goal: GoalBanner | null,
+  todos: readonly TodoItem[],
+  jobs: readonly JobSummary[],
+  subagents: readonly SubagentSummary[] = [],
+): number {
+  let rows = 0
+  if (goal !== null) rows += 1
+  if (todos.some(item => item.status !== 'completed')) {
+    rows += 1 + Math.min(todos.length, 6) + (todos.length > 6 ? 1 : 0)
+  }
+  if (jobs.length > 0) rows += 1
+  if (subagents.length > 0) {
+    const runningCount = subagents.filter(item => item.status === 'running').length
+    if (runningCount > 0) {
+      const visible = Math.min(subagents.length, 4)
+      rows += 1 + visible + (subagents.length > 4 ? 1 : 0)
+    } else {
+      rows += 1
+    }
+  }
+  return rows
+}
+
+/** Compact live work strip for active Goal, Todo progress, subagents, and background jobs. */
+export function WorkPanel({
+  goal,
+  todos,
+  jobs,
+  subagents = [],
+  subagentLimit = null,
+  mainModel = '',
+  maxCols = 100,
+}: {
   goal: GoalBanner | null
   todos: readonly TodoItem[]
   jobs: readonly JobSummary[]
+  subagents?: readonly SubagentSummary[]
+  subagentLimit?: number | null
+  mainModel?: string
+  maxCols?: number
 }): ReactNode {
   const showTodos = todos.length > 0 && todos.some(item => item.status !== 'completed')
-  if (goal === null && !showTodos && jobs.length === 0) return null
+  const runningSubagents = subagents.filter(item => item.status === 'running')
+  const hasRunningSubagents = runningSubagents.length > 0
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!hasRunningSubagents) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [hasRunningSubagents])
+
+  if (goal === null && !showTodos && jobs.length === 0 && subagents.length === 0) return null
   const doneCount = todos.filter(item => item.status === 'completed').length
   const visibleTodos = todos.slice(0, 6)
+  const orderedSubagents = sortSubagentsForDisplay(subagents)
+  const visibleSubagents = orderedSubagents.slice(0, 4)
+  const lineBudget = Math.max(32, maxCols - 2)
+
   return (
     <Box flexDirection="column" paddingX={1} marginBottom={0}>
       {goal !== null && (
         <Text wrap="truncate-end">
           <Text color={theme.beam} bold>◎ Goal</Text>
           <Text color={theme.dim}> ({goal.phase} · round {goal.rounds}/{goal.maxRounds}): </Text>
-          <Text color={theme.text}>{clipPlainCells(goal.objective, 80)}</Text>
+          <Text color={theme.text}>{clipPlainCells(goal.objective, Math.max(24, lineBudget - 32))}</Text>
         </Text>
+      )}
+      {subagents.length > 0 && (
+        hasRunningSubagents
+          ? (
+            <Box flexDirection="column">
+              <Text wrap="truncate-end">
+                <Text color={theme.cell} bold>❖ Subagents</Text>
+                <Text color={theme.dim}>
+                  {' '}({subagentLimit !== null ? `${runningSubagents.length}/${subagentLimit}` : runningSubagents.length} running
+                  {subagents.length > runningSubagents.length ? ` · ${subagents.length} total` : ''} · /agents)
+                </Text>
+              </Text>
+              {visibleSubagents.map((item) => {
+                const modelText = subagentModelLabel(item)
+                const isCustomModel = mainModel !== '' && item.model !== undefined && item.model !== '' && item.model !== mainModel
+                const elapsed = subagentElapsedText(item, now)
+                const toolSuffix = item.status === 'running' && item.activeTool !== undefined && item.activeTool !== ''
+                  ? ` · ${item.activeTool}`
+                  : (item.status !== 'running' ? ` · ${item.status}` : '')
+                const tailText = ` [${modelText}] · ${elapsed}${toolSuffix}`
+                const nameText = clipPlainCells(item.name, 22)
+                const prefixWidth = 4 + displayWidth(nameText)
+                const labelBudget = Math.max(0, lineBudget - prefixWidth - displayWidth(tailText) - 3)
+                const clippedLabel = item.label !== '' && labelBudget >= 6
+                  ? ` · ${clipPlainCells(item.label, labelBudget)}`
+                  : ''
+                return (
+                  <Text key={item.id} wrap="truncate-end">
+                    <Text>  </Text>
+                    {item.status === 'running'
+                      ? <Spinner color={theme.cell} />
+                      : <Text color={item.status === 'completed' ? theme.ok : theme.error}>{item.status === 'completed' ? '✓' : '✗'}</Text>}
+                    <Text> </Text>
+                    <Text color={item.status === 'running' ? theme.strong : theme.dim} bold={item.status === 'running'}>{nameText}</Text>
+                    {clippedLabel !== '' && <Text color={theme.dim}>{clippedLabel}</Text>}
+                    <Text color={isCustomModel ? theme.cell : theme.dim}> [{modelText}]</Text>
+                    <Text color={theme.dim}> · {elapsed}</Text>
+                    {item.status === 'running' && item.activeTool !== undefined && item.activeTool !== '' && (
+                      <Text color={theme.beam}> · {item.activeTool}</Text>
+                    )}
+                    {item.status !== 'running' && (
+                      <Text color={item.status === 'completed' ? theme.ok : theme.error}> · {item.status}</Text>
+                    )}
+                  </Text>
+                )
+              })}
+              {orderedSubagents.length > visibleSubagents.length && (
+                <Text color={theme.dim}>  … +{orderedSubagents.length - visibleSubagents.length} more subagents (/agents)</Text>
+              )}
+            </Box>
+          )
+          : (
+            <Text wrap="truncate-end">
+              <Text color={theme.cell} bold>❖ Subagents</Text>
+              <Text color={theme.dim}> ({subagents.length} done · /agents): </Text>
+              <Text color={theme.dim}>
+                {clipPlainCells(
+                  orderedSubagents.map((item) => {
+                    const icon = item.status === 'completed' ? '✓' : '✗'
+                    return `${icon} ${item.name} [${subagentModelLabel(item)}]`
+                  }).join(' · '),
+                  Math.max(20, lineBudget - 30),
+                )}
+              </Text>
+            </Text>
+          )
       )}
       {showTodos && (
         <Box flexDirection="column">
@@ -1231,6 +1410,9 @@ export function Footer({
   contextUsage,
   planActive,
   goal,
+  activeSubagents = 0,
+  totalSubagents = 0,
+  subagentLimit = null,
   activeJobs,
   imageCount = 0,
   mcpIssueCount = 0,
@@ -1247,6 +1429,9 @@ export function Footer({
   contextUsage: ContextUsage | null
   planActive: boolean
   goal: GoalBanner | null
+  activeSubagents?: number
+  totalSubagents?: number
+  subagentLimit?: number | null
   activeJobs: number
   imageCount?: number
   mcpIssueCount?: number
@@ -1261,6 +1446,9 @@ export function Footer({
   const presetBadge = agentPresetLabel !== null && agentPresetLabel !== ''
     ? clipPlainCells(agentPresetLabel, maxCols >= 100 ? 22 : 14)
     : (agentPreset !== null && agentPreset !== '' ? clipPlainCells(agentPreset, 14) : '')
+  const activeSubagentLabel = subagentLimit !== null
+    ? `${activeSubagents}/${subagentLimit} agents`
+    : `${activeSubagents} ${activeSubagents === 1 ? 'agent' : 'agents'}`
   return (
     <Box justifyContent="space-between" gap={2} paddingX={1} flexShrink={0}>
       <Box flexShrink={1}>
@@ -1272,6 +1460,9 @@ export function Footer({
             </>
           )}
           {presetBadge !== '' && <Text color={theme.beam}>  [{presetBadge}]</Text>}
+          {activeSubagents > 0
+            ? <Text color={theme.cell} bold>  [{activeSubagentLabel}]</Text>
+            : totalSubagents > 0 && <Text color={theme.dim}>  [{totalSubagents} {totalSubagents === 1 ? 'agent' : 'agents'}]</Text>}
           {planActive && <Text color={theme.cell} bold>  [PLAN]</Text>}
           {goal !== null && <Text color={theme.beam}>  [GOAL {goal.rounds}/{goal.maxRounds}]</Text>}
           {activeJobs > 0 && <Text color={theme.warn}>  [{activeJobs} {activeJobs === 1 ? 'job' : 'jobs'}]</Text>}
@@ -1960,6 +2151,204 @@ export function QuestionPrompt({ item, position, total, selected, checked, custo
             : `↑/↓ select · ${item.multiSelect === true ? 'space toggle · ' : ''}enter confirm · esc reply in your own words`}
         </Text>
       </Box>
+    </Box>
+  )
+}
+
+/** Interactive `/agents` subagent inspector & interrupt panel. */
+export function SubagentPanel({
+  subagents,
+  subagentLimit,
+  panel,
+  selected,
+  previewScroll,
+  mainModel = '',
+  maxRows = 20,
+  maxCols = 100,
+}: {
+  subagents: readonly SubagentSummary[]
+  subagentLimit: number | null
+  panel: SubagentPanelState
+  selected: number
+  previewScroll: number
+  mainModel?: string
+  maxRows?: number
+  maxCols?: number
+}): ReactNode {
+  const ordered = useMemo(() => sortSubagentsForDisplay(subagents), [subagents])
+  const runningCount = ordered.filter(item => item.status === 'running').length
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (runningCount === 0) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [runningCount])
+
+  const outerHeight = Math.max(10, maxRows)
+  const outerWidth = Math.max(24, maxCols)
+  const innerWidth = Math.max(20, outerWidth - 4)
+  const split = innerWidth >= 88 && outerHeight >= 12
+  const safeSelected = ordered.length === 0 ? 0 : Math.min(selected, ordered.length - 1)
+  const active = ordered[safeSelected]
+
+  // Reserve border (2), title (1), divider (1), footer (1) = 5 rows.
+  const bodyRows = Math.max(4, outerHeight - 5)
+  const leftWidth = split ? Math.max(34, Math.floor(innerWidth * 0.46)) : innerWidth
+  const rightWidth = split ? Math.max(30, innerWidth - leftWidth - 3) : innerWidth
+  const listRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(4, Math.floor(bodyRows * 0.45)) : bodyRows)
+  const previewRows = split ? bodyRows : (outerHeight >= 15 ? Math.max(3, bodyRows - listRows - 1) : 0)
+
+  // Each subagent list entry uses 2 rows (name+status+elapsed, then model+label/tool).
+  const maxVisibleItems = Math.max(1, Math.floor(listRows / 2))
+  const windowStart = Math.max(0, Math.min(safeSelected - Math.floor(maxVisibleItems / 2), Math.max(0, ordered.length - maxVisibleItems)))
+  const visibleItems = ordered.slice(windowStart, windowStart + maxVisibleItems)
+
+  const preview = panel.preview
+  const previewLines = useMemo(
+    () => (preview !== null && !preview.loading && preview.error === undefined && previewRows > 0
+      ? buildPreviewLines(preview, rightWidth)
+      : []),
+    [preview, rightWidth, previewRows],
+  )
+  const previewBodyRows = Math.max(1, previewRows - 3)
+  const maxScroll = Math.max(0, previewLines.length - previewBodyRows)
+  const clampedScroll = Math.min(previewScroll, maxScroll)
+  const endIdx = Math.max(0, previewLines.length - clampedScroll)
+  const startIdx = Math.max(0, endIdx - previewBodyRows)
+  const shownPreviewLines = previewLines.slice(startIdx, endIdx)
+
+  const renderDetail = (paneWidth: number, paneHeight: number): ReactNode => {
+    if (active === undefined) {
+      return (
+        <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
+          <Text color={theme.dim}>No subagent selected.</Text>
+        </Box>
+      )
+    }
+    const fullRoute = active.provider !== undefined && active.provider !== '' && active.model !== undefined && active.model !== ''
+      ? `${active.provider}/${active.model}`
+      : subagentModelLabel(active)
+    const modelOnly = subagentModelLabel(active)
+    const elapsed = subagentElapsedText(active, now)
+    const statusText = active.status === 'running'
+      ? (active.activeTool !== undefined ? `running · ${active.activeTool}` : 'running')
+      : (active.stopReason !== undefined && active.stopReason !== active.status ? `${active.status} (${active.stopReason})` : active.status)
+    const modelBudget = Math.max(12, paneWidth - displayWidth(statusText) - displayWidth(elapsed) - 8)
+    const displayedModel = displayWidth(fullRoute) <= modelBudget
+      ? fullRoute
+      : (displayWidth(modelOnly) <= modelBudget ? modelOnly : clipPlainCells(modelOnly, modelBudget))
+    const titleText = active.label !== '' ? `${active.name} · ${active.label}` : active.name
+    return (
+      <Box flexDirection="column" width={paneWidth} height={paneHeight} overflowX="hidden" overflowY="hidden">
+        <Text color={theme.strong} bold wrap="truncate-end">{clipPlainCells(titleText, paneWidth)}</Text>
+        <Text wrap="truncate-end">
+          <Text color={active.status === 'running' ? theme.cell : active.status === 'completed' ? theme.ok : theme.error}>{statusText}</Text>
+          <Text color={theme.dim}> · </Text>
+          <Text color={theme.cell}>[{displayedModel}]</Text>
+          <Text color={theme.dim}> · {elapsed}</Text>
+        </Text>
+        <Text color={theme.border} wrap="truncate-end">{'─'.repeat(paneWidth)}</Text>
+        {panel.loading || preview === null || preview.loading
+          ? <Text color={theme.dim}>Loading subagent transcript…</Text>
+          : preview.error !== undefined
+            ? <Text color={theme.error} wrap="truncate-end">{clipPlainCells(preview.error, paneWidth)}</Text>
+            : shownPreviewLines.length === 0
+              ? (
+                active.outputPreview !== undefined && active.outputPreview !== ''
+                  ? <Text color={theme.text} wrap="truncate-end">{clipPlainCells(active.outputPreview, paneWidth)}</Text>
+                  : <Text color={theme.dim}>No messages recorded yet.</Text>
+              )
+              : shownPreviewLines.map((line, index) => (
+                <Text key={`${startIdx + index}`} color={line.color} bold={line.bold === true} wrap="truncate-end">
+                  {line.text === '' ? ' ' : line.text}
+                </Text>
+              ))}
+      </Box>
+    )
+  }
+
+  return (
+    <Box
+      marginTop={1}
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={theme.cell}
+      paddingX={1}
+      width={outerWidth}
+      height={outerHeight}
+      overflowX="hidden"
+      overflowY="hidden"
+    >
+      <Box justifyContent="space-between" width={innerWidth}>
+        <Text wrap="truncate-end">
+          <Text bold color={theme.cell}>❖ Subagents</Text>
+          <Text color={theme.dim}>
+            {' '}({subagentLimit !== null ? `${runningCount}/${subagentLimit}` : runningCount} running · {ordered.length} total)
+          </Text>
+        </Text>
+        <Text color={theme.dim} wrap="truncate-end">
+          {active !== undefined ? active.id.slice(0, 12) : ''}
+        </Text>
+      </Box>
+      <Text color={theme.border} wrap="truncate-end">{'─'.repeat(innerWidth)}</Text>
+
+      <Box flexDirection={split ? 'row' : 'column'} height={bodyRows} width={innerWidth} overflowX="hidden" overflowY="hidden">
+        <Box flexDirection="column" width={leftWidth} height={listRows} overflowX="hidden" overflowY="hidden">
+          {visibleItems.map((item, idx) => {
+            const actualIndex = windowStart + idx
+            const isSelected = actualIndex === safeSelected
+            const modelText = subagentModelLabel(item)
+            const isCustomModel = mainModel !== '' && item.model !== undefined && item.model !== '' && item.model !== mainModel
+            const elapsed = subagentElapsedText(item, now)
+            const statusSuffix = item.status === 'running' && item.activeTool !== undefined
+              ? `${elapsed} · ${item.activeTool}`
+              : `${elapsed} · ${item.status}`
+            const row1Budget = Math.max(10, leftWidth - 6 - displayWidth(statusSuffix))
+            const row2Label = item.label !== '' ? ` · ${item.label}` : ''
+            return (
+              <Box key={item.id} flexDirection="column" width={leftWidth}>
+                <Text wrap="truncate-end">
+                  <Text color={isSelected ? theme.cell : theme.text}>{isSelected ? '❯ ' : '  '}</Text>
+                  {item.status === 'running'
+                    ? <Spinner color={theme.cell} />
+                    : <Text color={item.status === 'completed' ? theme.ok : theme.error}>{item.status === 'completed' ? '✓' : '✗'}</Text>}
+                  <Text> </Text>
+                  <Text color={isSelected ? theme.strong : theme.text} bold={isSelected}>
+                    {clipPlainCells(item.name, row1Budget)}
+                  </Text>
+                  <Text color={theme.dim}> · {statusSuffix}</Text>
+                </Text>
+                <Text wrap="truncate-end">
+                  <Text color={isCustomModel ? theme.cell : theme.dim}>    [{clipPlainCells(modelText, Math.max(12, leftWidth - 8))}]</Text>
+                  {row2Label !== '' && (
+                    <Text color={theme.dim}>
+                      {clipPlainCells(row2Label, Math.max(0, leftWidth - 6 - displayWidth(modelText) - 2))}
+                    </Text>
+                  )}
+                </Text>
+              </Box>
+            )
+          })}
+        </Box>
+        {split && (
+          <Box flexDirection="column" width={3} height={bodyRows} alignItems="center" overflowY="hidden">
+            {Array.from({ length: bodyRows }, (_, idx) => (
+              <Text key={idx} color={theme.border}>│</Text>
+            ))}
+          </Box>
+        )}
+        {!split && previewRows > 0 && (
+          <Text color={theme.border} wrap="truncate-end">{'─'.repeat(innerWidth)}</Text>
+        )}
+        {previewRows > 0 && renderDetail(rightWidth, previewRows)}
+      </Box>
+
+      <Text color={theme.dim} wrap="truncate-end">
+        ↑/↓ select · PgUp/PgDn scroll ·{' '}
+        <Text color={active?.status === 'running' ? theme.warn : theme.dim}>x interrupt</Text>
+        {' '}· r refresh · esc close
+      </Text>
     </Box>
   )
 }

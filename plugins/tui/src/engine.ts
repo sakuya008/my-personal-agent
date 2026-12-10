@@ -42,6 +42,7 @@ import {
 } from './attachments.ts'
 import { isSubagentsDisabled, readWebDefaultPresetId } from './web-config.ts'
 import { resolvePreferredLocale, resolvePresetDisplayMeta } from './web-presets.ts'
+import { formatWebSubagentSyncToast, startWebSubagentConfigWatcher, type WebSubagentConfigWatcher } from './web-sync.ts'
 import { extractLastCodeBlock, writeClipboard } from './workspace.ts'
 import {
   cleanupTempImages,
@@ -108,6 +109,32 @@ export interface JobSummary {
   readonly kind: string
   readonly label: string
   readonly status: string
+}
+
+/** Execution status of one subagent managed by the active session. */
+export type SubagentStatus = 'running' | 'completed' | 'failed' | 'interrupted'
+
+/** Live or completed subagent summary displayed in WorkPanel, Footer, and `/agents`. */
+export interface SubagentSummary {
+  readonly id: string
+  readonly runId?: string | undefined
+  readonly name: string
+  readonly label: string
+  readonly status: SubagentStatus
+  readonly stopReason?: string | undefined
+  readonly provider?: string | undefined
+  readonly model?: string | undefined
+  readonly startedAt: number
+  readonly endedAt?: number | undefined
+  readonly activeTool?: string | undefined
+  readonly outputPreview?: string | undefined
+}
+
+/** State for the interactive `/agents` subagent inspector & interrupt panel. */
+export interface SubagentPanelState {
+  readonly loading: boolean
+  readonly previewId: string | null
+  readonly preview: SessionPreview | null
 }
 
 /** One committed transcript entry. */
@@ -259,6 +286,9 @@ export interface TuiState {
   readonly goal: GoalBanner | null
   readonly todos: readonly TodoItem[]
   readonly jobs: readonly JobSummary[]
+  readonly subagents: readonly SubagentSummary[]
+  readonly subagentLimit: number | null
+  readonly subagentPanel: SubagentPanelState | null
   readonly mcpIssueCount: number
   readonly verbose: boolean
   readonly subagentsEnabled: boolean
@@ -303,6 +333,7 @@ const BUILTIN_COMMANDS: readonly CommandChoice[] = [
   { name: 'help', description: 'Show commands and keys' },
   { name: 'export', description: 'Export conversation to Markdown (/export [path])' },
   { name: 'skills', description: 'List installed skills available to the agent' },
+  { name: 'agents', description: 'Inspect subagents, models, output, or interrupt (/agents [stop <name|id>])' },
   { name: 'jobs', description: 'List, tail, or kill background jobs (/jobs [tail|kill <id>])' },
   { name: 'steer', description: 'Steer the running agent immediately (/steer <msg>)' },
   { name: 'queue', description: 'Queue a follow-up or clear queued items (/queue clear)' },
@@ -350,6 +381,18 @@ function summarizeCall(name: string, raw: string): string {
   } catch {
     // The model streamed malformed JSON; show the raw text instead.
     return raw.slice(0, 80)
+  }
+  if (name === 'subagent' || name === 'subagent_fork') {
+    const agentName = typeof args.name === 'string' && args.name.trim() !== '' ? args.name.trim() : ''
+    const desc = typeof args.description === 'string' && args.description.trim() !== ''
+      ? args.description.trim().split('\n')[0]!
+      : (typeof args.prompt === 'string' && args.prompt.trim() !== '' ? args.prompt.trim().split('\n')[0]! : '')
+    const explicitModel = typeof args.model === 'string' && args.model.trim() !== '' ? args.model.trim() : ''
+    const head = agentName !== '' && desc !== ''
+      ? `${agentName} · ${desc}`
+      : (agentName !== '' ? agentName : desc)
+    const withModel = explicitModel !== '' ? `${head !== '' ? `${head} ` : ''}[${explicitModel}]` : head
+    if (withModel !== '') return withModel.slice(0, 120)
   }
   const preferred = ['command', 'cmd', 'file_path', 'path', 'pattern', 'query', 'url', 'description', 'prompt', 'name']
   for (const key of preferred) {
@@ -516,6 +559,133 @@ interface SessionTitleLike {
 interface SessionProjectionsLike {
   snapshot?(session: Session, keys?: readonly string[]): { readonly values: Record<string, unknown> }
   stateOf?(session: Session, key: string): unknown
+}
+
+interface SubagentRunInfoLike {
+  readonly runId: string
+  readonly provider: string
+  readonly parentSessionId: string
+  readonly id: string
+  readonly local: boolean
+}
+
+interface SubagentRunEndInfoLike extends SubagentRunInfoLike {
+  readonly stopReason: string
+  readonly lastAssistantMessage?: readonly unknown[] | undefined
+}
+
+interface SubagentServiceLike {
+  readonly maxActiveSubagents?: number
+  capacityOf?(caller: Agent): { readonly active: number; readonly limit: number }
+  namesOf?(agent: Agent): { readonly name: string; readonly creatorName?: string }
+  rootOf?(caller: Agent): Agent
+  interrupt?(targetSessionId: SessionId, authority: { readonly kind: 'user' }): void
+}
+
+const SUBAGENT_TOOL_LABELS: Readonly<Record<string, string>> = {
+  bash: 'Bash',
+  read: 'Read',
+  write: 'Write',
+  edit: 'Edit',
+  glob: 'Glob',
+  grep: 'Grep',
+  web_fetch: 'Fetch',
+  todo_write: 'Todo',
+  subagent: 'Agent',
+  subagent_fork: 'AgentFork',
+  apply_patch: 'Patch',
+  ls: 'List',
+  wait_agent: 'WaitAgent',
+  send_message: 'Message',
+  list_agents: 'Agents',
+}
+
+function formatSubagentToolName(name: string): string {
+  return SUBAGENT_TOOL_LABELS[name] ?? name
+}
+
+function mapSubagentStopReason(stopReason: string): SubagentStatus {
+  if (stopReason === 'completed') return 'completed'
+  if (stopReason === 'cancelled' || stopReason === 'interrupted' || stopReason === 'aborted') return 'interrupted'
+  return 'failed'
+}
+
+function extractModelFromSessionEvents(
+  events: readonly { readonly type: string; readonly data?: unknown }[],
+): { readonly provider?: string; readonly model?: string } {
+  let provider: string | undefined
+  let model: string | undefined
+  for (const event of events) {
+    if (event.type === 'model/selection' && typeof event.data === 'object' && event.data !== null) {
+      const data = event.data as { provider?: unknown; model?: unknown }
+      if (typeof data.provider === 'string' && data.provider !== '') provider = data.provider
+      if (typeof data.model === 'string' && data.model !== '') model = data.model
+    } else if (event.type === 'request/header' && typeof event.data === 'object' && event.data !== null) {
+      const cfg = (event.data as { header?: { config?: { provider?: unknown; model?: unknown } } }).header?.config
+      if (typeof cfg?.provider === 'string' && cfg.provider !== '') provider = cfg.provider
+      if (typeof cfg?.model === 'string' && cfg.model !== '') model = cfg.model
+    }
+  }
+  return { ...(provider === undefined ? {} : { provider }), ...(model === undefined ? {} : { model }) }
+}
+
+function extractDescriptorLabelFromEvents(
+  events: readonly { readonly type: string; readonly data?: unknown }[],
+): string | undefined {
+  let label: string | undefined
+  for (const event of events) {
+    if (event.type === 'subagent/descriptor' && typeof event.data === 'object' && event.data !== null) {
+      const raw = (event.data as { label?: unknown }).label
+      if (typeof raw === 'string' && raw.trim() !== '') label = raw.trim()
+    }
+  }
+  return label
+}
+
+function buildPreviewEntriesFromEvents(
+  events: readonly { readonly type: string; readonly time?: number; readonly data?: unknown }[],
+  includeAllUserSources: boolean,
+): { readonly messages: SessionPreviewEntry[]; readonly turns: number; readonly updatedAt: number; readonly lastAssistantText?: string } {
+  const messages: SessionPreviewEntry[] = []
+  let turns = 0
+  let updatedAt = 0
+  let lastAssistantText: string | undefined
+  for (const event of events) {
+    if (typeof event.time === 'number' && event.time > updatedAt) updatedAt = event.time
+    if (event.type === 'user/message' && typeof event.data === 'object' && event.data !== null) {
+      const data = event.data as { source?: { kind?: unknown }; content?: readonly unknown[] }
+      if (!includeAllUserSources && data.source?.kind !== 'user') continue
+      turns += 1
+      const content = Array.isArray(data.content) ? data.content : []
+      const text = textOf(content).trim()
+      const badges = attachmentBadgesOf(content)
+      const prefix = badges.length > 0 ? `[${badges.map(badge => badge.label).join(', ')}] ` : ''
+      const combined = `${prefix}${text}`.trim()
+      if (combined !== '') {
+        messages.push({ role: 'user', text: combined.length > 500 ? `${combined.slice(0, 499)}…` : combined })
+      }
+    } else if (event.type === 'assistant/message' && typeof event.data === 'object' && event.data !== null) {
+      const msg = (event.data as { message?: { content?: readonly unknown[] } }).message
+      const content = Array.isArray(msg?.content) ? msg.content : []
+      const text = textOf(content).trim()
+      if (text !== '') {
+        lastAssistantText = text
+        messages.push({ role: 'assistant', text: text.length > 700 ? `${text.slice(0, 699)}…` : text })
+      }
+    } else if (event.type === 'tool/call' && typeof event.data === 'object' && event.data !== null) {
+      const data = event.data as { name?: unknown; arguments?: unknown }
+      if (typeof data.name === 'string') {
+        const summary = summarizeCall(data.name, typeof data.arguments === 'string' ? data.arguments : '')
+        messages.push({ role: 'tool', text: `${data.name}(${summary})` })
+      }
+    }
+  }
+  return {
+    messages: messages.slice(-40),
+    turns,
+    updatedAt,
+    ...(lastAssistantText === undefined ? {} : { lastAssistantText }),
+  }
 }
 
 interface TokenUsageSummary {
@@ -696,6 +866,8 @@ export class TuiEngine {
   private turnSeq = 0
   private previousSessionId: string | null = null
   private screenClearer: (() => void) | undefined
+  private toastListener: ((text: string) => void) | undefined
+  private webSyncWatcher: WebSubagentConfigWatcher | undefined
   private sessionCatalog: readonly ResumeChoice[] = []
   private readonly previewCache = new Map<string, SessionPreview>()
   private searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -704,6 +876,9 @@ export class TuiEngine {
   private searchToken = 0
   private previewToken = 0
   private imagePreviewToken = 0
+  private subagentPreviewToken = 0
+  private subagentHydrateToken = 0
+  private readonly subagentsById = new Map<string, SubagentSummary>()
   private diskCachedCommands: readonly CommandChoice[] | undefined
   private cachedCommandsResult: readonly CommandChoice[] | undefined
   private cachedCommandsAgent: Agent | undefined
@@ -757,6 +932,9 @@ export class TuiEngine {
       goal: null,
       todos: [],
       jobs: [],
+      subagents: [],
+      subagentLimit: this.readSubagentLimit(),
+      subagentPanel: null,
       mcpIssueCount: 0,
       verbose: false,
       subagentsEnabled: !isSubagentsDisabled(dshHome),
@@ -777,8 +955,20 @@ export class TuiEngine {
         this.refreshMcpIssues()
       }),
       ctx.on('session/event', (session, event) => {
-        if (this.agent !== undefined && session === this.agent.session) this.onEvent(event, false)
+        if (this.agent !== undefined && session === this.agent.session) {
+          this.onEvent(event, false)
+        } else if (this.subagentsById.has(session.id)) {
+          this.onSubagentSessionEvent(session, event as { type: string; data: unknown; time?: number })
+        }
       }),
+      (ctx as unknown as { on(event: string, listener: (info: SubagentRunInfoLike) => void): () => void })
+        .on('subagent/start', (info) => {
+          this.onSubagentStart(info)
+        }),
+      (ctx as unknown as { on(event: string, listener: (info: SubagentRunEndInfoLike) => void): () => void })
+        .on('subagent/end', (info) => {
+          this.onSubagentEnd(info)
+        }),
       ctx.on('agent/inbox/inserted', ({ agent }) => {
         if (agent === this.agent) this.syncInbox()
       }),
@@ -911,6 +1101,11 @@ export class TuiEngine {
     this.screenClearer = clearer
   }
 
+  /** Register a quiet footer toast callback for background live sync confirmations. */
+  setToastListener(listener: ((text: string) => void) | undefined): void {
+    this.toastListener = listener
+  }
+
   /** Current view state. */
   getState = (): TuiState => this.state
 
@@ -1008,6 +1203,19 @@ export class TuiEngine {
    */
   async start(options: StartOptions): Promise<void> {
     await this.ctx.get('loader')?.await()
+    this.webSyncWatcher?.stop()
+    this.webSyncWatcher = startWebSubagentConfigWatcher({
+      ctx: this.ctx,
+      dshHome: this.dshHome,
+      onSync: (outcome) => {
+        const nextLimit = this.readSubagentLimit()
+        if (nextLimit !== this.state.subagentLimit) {
+          this.set({ subagentLimit: nextLimit })
+        }
+        this.refreshWorkState()
+        this.toastListener?.(formatWebSubagentSyncToast(outcome))
+      },
+    })
     this.cliPresetOverride = options.preset
     await this.refreshPresetRoster()
     let resumeId = options.resume
@@ -1034,6 +1242,9 @@ export class TuiEngine {
       planActive: false,
       goal: null,
       jobs: [],
+      subagents: [],
+      subagentLimit: this.readSubagentLimit(),
+      subagentPanel: null,
       contextUsage: null,
       images: [],
       imageViewer: null,
@@ -1077,6 +1288,9 @@ export class TuiEngine {
     this.commandAbort = undefined
     this.jobEventsUnsub?.()
     this.jobEventsUnsub = undefined
+    this.subagentsById.clear()
+    this.subagentPreviewToken += 1
+    this.subagentHydrateToken += 1
     const previousAgent = this.agent
     const dispose = this.agentDispose
     this.agent = undefined
@@ -1150,6 +1364,9 @@ export class TuiEngine {
       goal: null,
       todos: [],
       jobs: [],
+      subagents: [],
+      subagentLimit: this.readSubagentLimit(),
+      subagentPanel: null,
       provider: selection?.provider ?? this.state.provider,
       model: nextModel,
       effort: nextEffort,
@@ -1528,6 +1745,9 @@ export class TuiEngine {
   private async runSessionFullTextSearch(queryText: string, scope: SessionBrowserScope, token: number): Promise<void> {
     const query = this.ctx.get('sessionQuery')
     if (query === undefined) return
+    this.webSyncWatcher?.stop()
+    this.webSyncWatcher = undefined
+    this.toastListener = undefined
     this.searchAbort?.abort()
     const abort = new AbortController()
     this.searchAbort = abort
@@ -1726,6 +1946,9 @@ export class TuiEngine {
   closeSessionBrowser(): void {
     this.searchToken += 1
     this.previewToken += 1
+    this.webSyncWatcher?.stop()
+    this.webSyncWatcher = undefined
+    this.toastListener = undefined
     this.searchAbort?.abort()
     this.searchAbort = undefined
     if (this.searchTimer !== undefined) {
@@ -2535,6 +2758,9 @@ export class TuiEngine {
       this.notifyTimer = undefined
       this.notifyScheduled = false
     }
+    this.webSyncWatcher?.stop()
+    this.webSyncWatcher = undefined
+    this.toastListener = undefined
     this.searchAbort?.abort()
     this.searchAbort = undefined
     this.commandAbort?.abort()
@@ -2611,6 +2837,7 @@ export class TuiEngine {
       stream: null,
     })
     this.syncInbox()
+    this.syncSubagentsForAgent(agent)
     this.refreshContextUsage()
     this.refreshWorkState()
     if (current !== undefined) {
@@ -2657,10 +2884,417 @@ export class TuiEngine {
     } catch {
       // Optional service.
     }
+    const subagentLimit = this.readSubagentLimit()
     const goalChanged = JSON.stringify(goal) !== JSON.stringify(this.state.goal)
     const jobsChanged = JSON.stringify(jobs) !== JSON.stringify(this.state.jobs)
-    if (planActive !== this.state.planActive || goalChanged || jobsChanged) {
-      this.set({ planActive, goal, jobs })
+    if (planActive !== this.state.planActive || goalChanged || jobsChanged || subagentLimit !== this.state.subagentLimit) {
+      this.set({ planActive, goal, jobs, subagentLimit })
+    }
+  }
+
+  private getSubagentService(): SubagentServiceLike | undefined {
+    return (this.ctx as unknown as { get(name: string): unknown }).get('subagents') as SubagentServiceLike | undefined
+  }
+
+  private readSubagentLimit(): number | null {
+    const svc = this.getSubagentService()
+    if (svc === undefined) return null
+    try {
+      if (this.agent !== undefined && typeof svc.capacityOf === 'function') {
+        const limit = svc.capacityOf(this.agent).limit
+        if (typeof limit === 'number' && Number.isFinite(limit)) return limit
+      }
+    } catch {
+      // Fall back to static configured limit when agent is not a registered root.
+    }
+    return typeof svc.maxActiveSubagents === 'number' && Number.isFinite(svc.maxActiveSubagents)
+      ? svc.maxActiveSubagents
+      : null
+  }
+
+  private isSubagentOfCurrentAgent(childId: string, parentSessionId: string): boolean {
+    if (this.agent === undefined) return false
+    if (parentSessionId === this.agent.id || this.subagentsById.has(parentSessionId) || this.subagentsById.has(childId)) {
+      return true
+    }
+    const child = this.ctx.get('agents')?.get(brandString<SessionId>(childId))
+    if (child === undefined) return false
+    try {
+      const root = this.getSubagentService()?.rootOf?.(child)
+      return root?.id === this.agent.id
+    } catch {
+      return false
+    }
+  }
+
+  private publishSubagents(coalesce = false): void {
+    const items = [...this.subagentsById.values()]
+    const subagentLimit = this.readSubagentLimit()
+    this.set({ subagents: items, subagentLimit }, coalesce)
+  }
+
+  private resolveLiveSubagentModel(childId: string): { readonly provider?: string; readonly model?: string } {
+    const child = this.ctx.get('agents')?.get(brandString<SessionId>(childId))
+    if (child === undefined) return {}
+    const current = child.model.current()
+    if (current !== undefined && current.model !== '') {
+      return { provider: current.provider, model: current.model }
+    }
+    return extractModelFromSessionEvents(child.session.snapshotEvents() as readonly { type: string; data?: unknown }[])
+  }
+
+  private onSubagentStart(info: SubagentRunInfoLike): void {
+    if (!this.isSubagentOfCurrentAgent(info.id, info.parentSessionId)) return
+    const existing = this.subagentsById.get(info.id)
+    const child = this.ctx.get('agents')?.get(brandString<SessionId>(info.id))
+    let resolvedName = existing?.name
+    if (child !== undefined) {
+      try {
+        const memberName = this.getSubagentService()?.namesOf?.(child)?.name
+        if (typeof memberName === 'string' && memberName !== '') resolvedName = memberName
+      } catch {
+        // Optional name resolution.
+      }
+    }
+    const modelInfo = this.resolveLiveSubagentModel(info.id)
+    const descriptorLabel = child !== undefined
+      ? extractDescriptorLabelFromEvents(child.session.snapshotEvents() as readonly { type: string; data?: unknown }[])
+      : undefined
+    const entry: SubagentSummary = {
+      id: info.id,
+      runId: info.runId,
+      name: resolvedName ?? info.id.slice(0, 12),
+      label: existing?.label !== undefined && existing.label !== '' ? existing.label : (descriptorLabel ?? ''),
+      status: 'running',
+      provider: modelInfo.provider ?? existing?.provider,
+      model: modelInfo.model ?? existing?.model,
+      startedAt: existing?.startedAt ?? Date.now(),
+      endedAt: undefined,
+      stopReason: undefined,
+      activeTool: undefined,
+      outputPreview: existing?.outputPreview,
+    }
+    this.subagentsById.set(info.id, entry)
+    this.publishSubagents(false)
+  }
+
+  private onSubagentEnd(info: SubagentRunEndInfoLike): void {
+    if (!this.isSubagentOfCurrentAgent(info.id, info.parentSessionId)) return
+    const existing = this.subagentsById.get(info.id)
+    const modelInfo = this.resolveLiveSubagentModel(info.id)
+    const finalOutput = Array.isArray(info.lastAssistantMessage)
+      ? textOf(info.lastAssistantMessage).trim()
+      : ''
+    const outputPreview = finalOutput !== ''
+      ? (finalOutput.length > 320 ? `${finalOutput.slice(0, 319)}…` : finalOutput)
+      : existing?.outputPreview
+    const entry: SubagentSummary = {
+      id: info.id,
+      runId: info.runId,
+      name: existing?.name ?? info.id.slice(0, 12),
+      label: existing?.label ?? '',
+      status: mapSubagentStopReason(info.stopReason),
+      stopReason: info.stopReason,
+      provider: modelInfo.provider ?? existing?.provider,
+      model: modelInfo.model ?? existing?.model,
+      startedAt: existing?.startedAt ?? Date.now(),
+      endedAt: Date.now(),
+      activeTool: undefined,
+      outputPreview,
+    }
+    this.subagentsById.set(info.id, entry)
+    this.publishSubagents(false)
+    if (this.state.subagentPanel?.previewId === info.id) {
+      void this.loadSubagentPreview(info.id, true)
+    }
+  }
+
+  private onSubagentCatalogEvent(data: Record<string, unknown>, replay: boolean): void {
+    const childId = typeof data.childId === 'string' && data.childId !== '' ? data.childId : undefined
+    if (childId === undefined) return
+    const existing = this.subagentsById.get(childId)
+    const name = typeof data.name === 'string' && data.name.trim() !== ''
+      ? data.name.trim()
+      : (existing?.name ?? childId.slice(0, 12))
+    const label = typeof data.label === 'string' && data.label.trim() !== ''
+      ? data.label.trim()
+      : (existing?.label ?? '')
+    const createdAt = typeof data.childCreatedAt === 'number' && Number.isFinite(data.childCreatedAt)
+      ? data.childCreatedAt
+      : (existing?.startedAt ?? Date.now())
+    const child = this.ctx.get('agents')?.get(brandString<SessionId>(childId))
+    const modelInfo = this.resolveLiveSubagentModel(childId)
+    const status: SubagentStatus = existing?.status
+      ?? (child !== undefined ? (child.status === 'running' ? 'running' : 'completed') : (replay ? 'completed' : 'running'))
+    const entry: SubagentSummary = {
+      id: childId,
+      runId: existing?.runId,
+      name,
+      label,
+      status,
+      stopReason: existing?.stopReason,
+      provider: modelInfo.provider ?? existing?.provider,
+      model: modelInfo.model ?? existing?.model,
+      startedAt: createdAt,
+      endedAt: existing?.endedAt,
+      activeTool: existing?.activeTool,
+      outputPreview: existing?.outputPreview,
+    }
+    this.subagentsById.set(childId, entry)
+    if (!replay) this.publishSubagents(false)
+  }
+
+  private onSubagentSessionEvent(session: Session, event: { type: string; data: unknown; time?: number }): void {
+    const existing = this.subagentsById.get(session.id)
+    if (existing === undefined) return
+    let next: SubagentSummary | undefined
+    if (event.type === 'tool/call' && typeof event.data === 'object' && event.data !== null) {
+      const toolName = (event.data as { name?: unknown }).name
+      if (typeof toolName === 'string' && toolName !== '') {
+        const display = formatSubagentToolName(toolName)
+        if (display !== existing.activeTool) next = { ...existing, activeTool: display }
+      }
+    } else if (event.type === 'model/selection' && typeof event.data === 'object' && event.data !== null) {
+      const data = event.data as { provider?: unknown; model?: unknown }
+      const provider = typeof data.provider === 'string' && data.provider !== '' ? data.provider : existing.provider
+      const model = typeof data.model === 'string' && data.model !== '' ? data.model : existing.model
+      if (provider !== existing.provider || model !== existing.model) {
+        next = { ...existing, provider, model }
+      }
+    } else if (event.type === 'request/header' && typeof event.data === 'object' && event.data !== null) {
+      const cfg = (event.data as { header?: { config?: { provider?: unknown; model?: unknown } } }).header?.config
+      const provider = typeof cfg?.provider === 'string' && cfg.provider !== '' ? cfg.provider : existing.provider
+      const model = typeof cfg?.model === 'string' && cfg.model !== '' ? cfg.model : existing.model
+      if (provider !== existing.provider || model !== existing.model) {
+        next = { ...existing, provider, model }
+      }
+    } else if (event.type === 'assistant/message' && typeof event.data === 'object' && event.data !== null) {
+      const msg = (event.data as { message?: { content?: readonly unknown[] } }).message
+      const text = Array.isArray(msg?.content) ? textOf(msg.content).trim() : ''
+      if (text !== '') {
+        const preview = text.length > 320 ? `${text.slice(0, 319)}…` : text
+        if (preview !== existing.outputPreview) next = { ...existing, outputPreview: preview }
+      }
+    } else if (event.type === 'turn/end') {
+      if (existing.activeTool !== undefined) next = { ...existing, activeTool: undefined }
+    }
+    if (next !== undefined) {
+      this.subagentsById.set(session.id, next)
+      this.publishSubagents(true)
+    }
+  }
+
+  private syncSubagentsForAgent(agent: Agent): void {
+    this.subagentsById.clear()
+    const token = ++this.subagentHydrateToken
+    for (const event of agent.session.snapshotEvents()) {
+      if ((event.type as string) === 'subagent/catalog' && typeof event.data === 'object' && event.data !== null) {
+        this.onSubagentCatalogEvent(event.data as Record<string, unknown>, true)
+      }
+    }
+    this.publishSubagents(false)
+    const missingModelIds = [...this.subagentsById.values()]
+      .filter(item => item.model === undefined)
+      .map(item => item.id)
+    if (missingModelIds.length === 0) return
+    const query = this.ctx.get('sessionQuery')
+    if (query === undefined) return
+    void (async () => {
+      for (const childId of missingModelIds) {
+        if (token !== this.subagentHydrateToken || this.agent !== agent) return
+        try {
+          const snapshot = await query.readSession(brandString<SessionId>(childId))
+          if (token !== this.subagentHydrateToken || this.agent !== agent) return
+          const existing = this.subagentsById.get(childId)
+          if (existing === undefined) continue
+          const events = snapshot.events as readonly { type: string; time?: number; data?: unknown }[]
+          const modelInfo = extractModelFromSessionEvents(events)
+          const parsed = buildPreviewEntriesFromEvents(events, true)
+          const outputPreview = parsed.lastAssistantText !== undefined
+            ? (parsed.lastAssistantText.length > 320 ? `${parsed.lastAssistantText.slice(0, 319)}…` : parsed.lastAssistantText)
+            : existing.outputPreview
+          const endedAt = existing.status !== 'running' && existing.endedAt === undefined && parsed.updatedAt > 0
+            ? parsed.updatedAt
+            : existing.endedAt
+          this.subagentsById.set(childId, {
+            ...existing,
+            provider: modelInfo.provider ?? existing.provider,
+            model: modelInfo.model ?? existing.model,
+            endedAt,
+            outputPreview,
+          })
+          this.publishSubagents(false)
+        } catch {
+          // Best-effort hydration for cold child sessions.
+        }
+      }
+    })()
+  }
+
+  /** Open the interactive `/agents` subagent inspector and interrupt panel. */
+  openSubagentPanel(): void {
+    if (this.state.subagents.length === 0) {
+      this.notice('info', 'No subagents have been launched in this conversation yet.')
+      return
+    }
+    this.set({
+      subagentPanel: {
+        loading: false,
+        previewId: null,
+        preview: null,
+      },
+    })
+  }
+
+  /** Close the interactive `/agents` panel. */
+  closeSubagentPanel(): void {
+    this.subagentPreviewToken += 1
+    if (this.state.subagentPanel !== null) this.set({ subagentPanel: null })
+  }
+
+  /** Load live or stored transcript messages for the highlighted subagent inside `/agents`. */
+  async loadSubagentPreview(childId: string, force = false): Promise<void> {
+    const panel = this.state.subagentPanel
+    if (panel === null) return
+    if (!force && panel.previewId === childId && panel.preview !== null && !panel.loading) return
+    const item = this.subagentsById.get(childId) ?? this.state.subagents.find(entry => entry.id === childId)
+    const liveAgent = this.ctx.get('agents')?.get(brandString<SessionId>(childId))
+    if (liveAgent !== undefined) {
+      const events = liveAgent.session.snapshotEvents() as readonly { type: string; time?: number; data?: unknown }[]
+      const parsed = buildPreviewEntriesFromEvents(events, true)
+      const modelInfo = this.resolveLiveSubagentModel(childId)
+      if (item !== undefined && (modelInfo.model !== undefined && modelInfo.model !== item.model)) {
+        this.subagentsById.set(childId, { ...item, provider: modelInfo.provider ?? item.provider, model: modelInfo.model })
+        this.publishSubagents(false)
+      }
+      const preview: SessionPreview = {
+        id: childId,
+        loading: false,
+        cwd: liveAgent.session.header.cwd ?? this.state.cwd,
+        createdAt: item?.startedAt ?? Date.now(),
+        updatedAt: parsed.updatedAt > 0 ? parsed.updatedAt : Date.now(),
+        turns: parsed.turns,
+        messages: parsed.messages,
+      }
+      if (this.state.subagentPanel === null) return
+      this.set({
+        subagentPanel: {
+          loading: false,
+          previewId: childId,
+          preview,
+        },
+      })
+      return
+    }
+    const query = this.ctx.get('sessionQuery')
+    if (query === undefined) {
+      this.set({
+        subagentPanel: {
+          loading: false,
+          previewId: childId,
+          preview: {
+            id: childId,
+            loading: false,
+            cwd: this.state.cwd,
+            createdAt: item?.startedAt ?? Date.now(),
+            updatedAt: item?.endedAt ?? Date.now(),
+            turns: 0,
+            messages: item?.outputPreview !== undefined ? [{ role: 'assistant', text: item.outputPreview }] : [],
+          },
+        },
+      })
+      return
+    }
+    const token = ++this.subagentPreviewToken
+    this.set({
+      subagentPanel: {
+        loading: true,
+        previewId: childId,
+        preview: {
+          id: childId,
+          loading: true,
+          cwd: this.state.cwd,
+          createdAt: item?.startedAt ?? Date.now(),
+          updatedAt: item?.endedAt ?? Date.now(),
+          turns: 0,
+          messages: [],
+        },
+      },
+    })
+    try {
+      const snapshot = await query.readSession(brandString<SessionId>(childId))
+      if (token !== this.subagentPreviewToken || this.state.subagentPanel === null) return
+      const events = snapshot.events as readonly { type: string; time?: number; data?: unknown }[]
+      const parsed = buildPreviewEntriesFromEvents(events, true)
+      const modelInfo = extractModelFromSessionEvents(events)
+      if (item !== undefined && modelInfo.model !== undefined && modelInfo.model !== item.model) {
+        this.subagentsById.set(childId, { ...item, provider: modelInfo.provider ?? item.provider, model: modelInfo.model })
+        this.publishSubagents(false)
+      }
+      const preview: SessionPreview = {
+        id: childId,
+        loading: false,
+        cwd: snapshot.session.cwd ?? this.state.cwd,
+        createdAt: snapshot.session.createdAt,
+        updatedAt: parsed.updatedAt > 0 ? parsed.updatedAt : snapshot.session.createdAt,
+        turns: parsed.turns,
+        messages: parsed.messages,
+      }
+      if (token !== this.subagentPreviewToken || this.state.subagentPanel === null) return
+      this.set({
+        subagentPanel: {
+          loading: false,
+          previewId: childId,
+          preview,
+        },
+      })
+    } catch (error: unknown) {
+      if (token !== this.subagentPreviewToken || this.state.subagentPanel === null) return
+      this.set({
+        subagentPanel: {
+          loading: false,
+          previewId: childId,
+          preview: {
+            id: childId,
+            loading: false,
+            error: error instanceof Error ? error.message : String(error),
+            cwd: this.state.cwd,
+            createdAt: item?.startedAt ?? Date.now(),
+            updatedAt: item?.endedAt ?? Date.now(),
+            turns: 0,
+            messages: [],
+          },
+        },
+      })
+    }
+  }
+
+  /** Interrupt one running subagent by session id or short name. */
+  interruptSubagent(idOrName: string): boolean {
+    const needle = idOrName.trim()
+    if (needle === '') return false
+    const target = this.state.subagents.find(item => item.id === needle || item.name === needle)
+      ?? this.state.subagents.find(item => item.id.startsWith(needle) || item.name.toLowerCase() === needle.toLowerCase())
+    if (target === undefined) {
+      this.notice('error', `Subagent "${needle}" not found in this conversation.`)
+      return false
+    }
+    if (target.status !== 'running') {
+      this.notice('info', `Subagent "${target.name}" is already ${target.status}.`)
+      return false
+    }
+    const svc = this.getSubagentService()
+    if (svc?.interrupt === undefined) {
+      this.notice('error', 'Subagent service is not available to interrupt this child.')
+      return false
+    }
+    try {
+      svc.interrupt(brandString<SessionId>(target.id), { kind: 'user' })
+      this.notice('warn', `Requested interrupt for subagent ${target.name} (${target.id.slice(0, 12)}).`)
+      return true
+    } catch (error: unknown) {
+      this.reportError(error)
+      return false
     }
   }
 
@@ -2843,6 +3477,21 @@ export class TuiEngine {
             return `  ${skill.name.padEnd(22)} ${short}`
           })
         this.notice('info', `Installed skills (${list.length}):\n${lines.join('\n')}`)
+        return undefined
+      }
+      case 'agents':
+      case 'subagents': {
+        const sub = (rest[0] ?? '').toLowerCase()
+        if (sub === 'stop' || sub === 'kill' || sub === 'interrupt' || sub === 'cancel') {
+          const target = rest[1]
+          if (target === undefined || target === '') {
+            this.notice('info', 'Usage: /agents stop <name|id>')
+            return undefined
+          }
+          this.interruptSubagent(target)
+          return undefined
+        }
+        this.openSubagentPanel()
         return undefined
       }
       case 'jobs': {
@@ -3473,6 +4122,10 @@ export class TuiEngine {
       }
       default: {
         const evType: string = event.type
+        if (evType === 'subagent/catalog' && typeof event.data === 'object' && event.data !== null) {
+          this.onSubagentCatalogEvent(event.data as Record<string, unknown>, replay)
+          return
+        }
         if (evType === 'agent-preset/selected') {
           const nextId = (event.data as { agentPreset?: unknown }).agentPreset
           if (typeof nextId === 'string' && nextId !== '') {

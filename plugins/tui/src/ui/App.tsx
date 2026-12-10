@@ -35,17 +35,20 @@ import {
   projectTranscript,
   QuestionPrompt,
   SessionBrowser,
+  sortSubagentsForDisplay,
   Status,
   statusLabel,
   StreamView,
+  SubagentPanel,
   type TranscriptEntry,
   WorkPanel,
+  workPanelHeight,
 } from './views.tsx'
 
 /** Wait for window-manager resize animations to settle before clearing and replaying the screen. */
 const RESIZE_REPAINT_DELAY_MS = 120
 
-type ActiveModal = 'approval' | 'question' | 'model' | 'preset' | 'image' | 'session' | null
+type ActiveModal = 'approval' | 'question' | 'model' | 'preset' | 'agents' | 'image' | 'session' | null
 
 interface AppProps {
   readonly engine: TuiEngine
@@ -91,6 +94,8 @@ export function App({
   const [modelChoice, setModelChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
   const [presetChoice, setPresetChoice] = useState(0)
+  const [subagentChoice, setSubagentChoice] = useState(0)
+  const [subagentPreviewScroll, setSubagentPreviewScroll] = useState(0)
   const [imageChoice, setImageChoice] = useState<number | null>(null)
   const [sessionChoice, setSessionChoice] = useState(0)
   const [previewScroll, setPreviewScroll] = useState(0)
@@ -146,11 +151,13 @@ export function App({
         ? 'model'
         : state.presetChoices !== null
           ? 'preset'
-          : state.imageViewer !== null
-            ? 'image'
-            : state.sessionBrowser !== null
-              ? 'session'
-              : null
+          : state.subagentPanel !== null
+            ? 'agents'
+            : state.imageViewer !== null
+              ? 'image'
+              : state.sessionBrowser !== null
+                ? 'session'
+                : null
   const picking = activeModal !== null
 
   useEffect(() => { setApprovalChoice(0) }, [state.approval])
@@ -189,6 +196,34 @@ export function App({
     }
   }, [engine, selectedSessionId])
 
+  const orderedSubagents = useMemo(
+    () => sortSubagentsForDisplay(state.subagents),
+    [state.subagents],
+  )
+  const activeSubagentCount = useMemo(
+    () => state.subagents.filter(item => item.status === 'running').length,
+    [state.subagents],
+  )
+  const agentsOpen = activeModal === 'agents'
+  const safeSubagentChoice = orderedSubagents.length === 0
+    ? 0
+    : Math.min(subagentChoice, orderedSubagents.length - 1)
+  const selectedSubagent = agentsOpen ? orderedSubagents[safeSubagentChoice] : undefined
+
+  useEffect(() => {
+    if (!agentsOpen) {
+      setSubagentChoice(0)
+      setSubagentPreviewScroll(0)
+    }
+  }, [agentsOpen])
+
+  useEffect(() => {
+    if (selectedSubagent !== undefined) {
+      setSubagentPreviewScroll(0)
+      void engine.loadSubagentPreview(selectedSubagent.id)
+    }
+  }, [engine, selectedSubagent?.id])
+
   const { committed, activeGroup } = useMemo(
     () => projectTranscript(state.done, state.live, state.busy, state.currentTurn),
     [state.done, state.live, state.busy, state.currentTurn],
@@ -206,9 +241,7 @@ export function App({
     : activityGroupHeight(activeGroup, showLiveTicker, liveTickerTailLines)
   const dynamicMaxHeight = Math.max(8, termRows - 2)
   const dynamicMaxWidth = Math.max(20, termCols - 2)
-  const workRows = (state.goal !== null ? 1 : 0)
-    + (state.todos.some(item => item.status !== 'completed') ? Math.min(state.todos.length, 6) + 2 : 0)
-    + (state.jobs.length > 0 ? 1 : 0)
+  const workRows = workPanelHeight(state.goal, state.todos, state.jobs, state.subagents)
   const bottomDockRows = 5 + workRows + state.inbox.length + (state.pendingAttachments.length > 0 ? 1 : 0)
   const chromeRows = 12 + activeGroupRows + state.inbox.length + workRows
     + (state.pendingAttachments.length > 0 ? 1 : 0)
@@ -305,6 +338,11 @@ export function App({
       setHint(null)
     }, ms)
   }, [])
+
+  useEffect(() => {
+    engine.setToastListener?.((text) => { flash(text, 3000, 'info') })
+    return () => { engine.setToastListener?.(undefined) }
+  }, [engine, flash])
 
   useEffect(() => {
     if (!watchClipboard) return
@@ -569,6 +607,33 @@ export function App({
       }
       return
     }
+    if (activeModal === 'agents' && state.subagentPanel !== null) {
+      const total = orderedSubagents.length
+      const previewCap = Math.max(0, (state.subagentPanel.preview?.messages.length ?? 0) * 12)
+      if (key.escape || (key.ctrl && input === 'c')) {
+        engine.closeSubagentPanel()
+      } else if (key.pageUp || (key.upArrow && (key.shift || key.meta))) {
+        setSubagentPreviewScroll(value => Math.min(previewCap, value + 6))
+      } else if (key.pageDown || (key.downArrow && (key.shift || key.meta))) {
+        setSubagentPreviewScroll(value => Math.max(0, value - 6))
+      } else if ((key.upArrow || input === 'k') && total > 0) {
+        setSubagentChoice((safeSubagentChoice + total - 1) % total)
+        setSubagentPreviewScroll(0)
+      } else if ((key.downArrow || input === 'j') && total > 0) {
+        setSubagentChoice((safeSubagentChoice + 1) % total)
+        setSubagentPreviewScroll(0)
+      } else if (input.toLowerCase() === 'r' && selectedSubagent !== undefined) {
+        void engine.loadSubagentPreview(selectedSubagent.id, true)
+        flash(`Refreshed ${selectedSubagent.name}`, 1200, 'info')
+      } else if (input.toLowerCase() === 'x' && selectedSubagent !== undefined) {
+        if (selectedSubagent.status !== 'running') {
+          flash(`${selectedSubagent.name} is already ${selectedSubagent.status}`, 1800, 'info')
+        } else if (engine.interruptSubagent(selectedSubagent.id)) {
+          flash(`Interrupt requested for ${selectedSubagent.name}`, 2000, 'warn')
+        }
+      }
+      return
+    }
     if (activeModal === 'image' && state.imageViewer !== null) {
       const images = state.imageViewer.images
       const safeSelected = effectiveImageIndex
@@ -729,6 +794,18 @@ export function App({
             maxCols={dynamicMaxWidth}
           />
         )}
+        {activeModal === 'agents' && state.subagentPanel !== null && (
+          <SubagentPanel
+            subagents={state.subagents}
+            subagentLimit={state.subagentLimit}
+            panel={state.subagentPanel}
+            selected={safeSubagentChoice}
+            previewScroll={subagentPreviewScroll}
+            mainModel={state.model}
+            maxRows={sessionBrowserMaxRows}
+            maxCols={dynamicMaxWidth}
+          />
+        )}
         {activeModal === 'image' && state.imageViewer !== null && (
           <ImageViewer
             viewer={state.imageViewer}
@@ -768,7 +845,15 @@ export function App({
           />
         )}
         <Box marginTop={1} flexDirection="column" flexShrink={0}>
-          <WorkPanel goal={state.goal} todos={state.todos} jobs={state.jobs} />
+          <WorkPanel
+            goal={state.goal}
+            todos={state.todos}
+            jobs={state.jobs}
+            subagents={state.subagents}
+            subagentLimit={state.subagentLimit}
+            mainModel={state.model}
+            maxCols={dynamicMaxWidth}
+          />
           <InboxDock items={state.inbox} />
           <PromptInput
             active={!picking && !detailOpen}
@@ -821,6 +906,9 @@ export function App({
             contextUsage={state.contextUsage}
             planActive={state.planActive}
             goal={state.goal}
+            activeSubagents={activeSubagentCount}
+            totalSubagents={state.subagents.length}
+            subagentLimit={state.subagentLimit}
             activeJobs={state.jobs.length}
             imageCount={state.images.length + state.pendingAttachments.filter(item => item.kind === 'image').length}
             mcpIssueCount={state.mcpIssueCount}

@@ -21,13 +21,13 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 |---|---|
 | 头部 | ANSI Shadow 字符画 “CAPTURA”（铂金象牙银到冷静钢蓝渐变）、名称、模型与推理强度、工作目录 |
 | 对话 | 用户消息（含图片/文件附件标签）、Markdown 渲染的回复（含自适应窄屏的对齐表格、OSC-8 可点击超链接与嵌套代码块）、图片内联 24-bit TrueColor 半块缩略图（`▀`）、默认聚合折叠的单行工具摘要（错误自动高亮预览；按 `Ctrl+O` 在底部面板展开完整思考与工具输出）、回合结束的文件改动摘要（`workspace-changes`）与 `/diff` 彩色统一 Diff 卡片、自动压缩分隔提示、通知 |
-| 运行中 | 柔和暗蓝→亮蓝扫光状态行、旋转标志、计时、输出 token 数；流式到达的正文与思考实时显示；上方实时显示 Goal 进度、Todo 任务清单、实时刷新的后台任务与待发 `» Steer` / `◦ Queue` 队列 |
+| 运行中 | 柔和暗蓝→亮蓝扫光状态行、旋转标志、计时、输出 token 数；流式到达的正文与思考实时显示；上方实时显示 Goal 进度、子代理实时状态条（含并发计数、名称、任务、实际模型与当前工具）、Todo 任务清单、实时刷新的后台任务与待发 `» Steer` / `◦ Queue` 队列 |
 | 输入框 | 字素安全的多行编辑（支持 `Shift+Enter` / `Alt+Enter` / `\`+回车换行、最多 8 行自动滚动视口）、空框按 `←` 直达历史会话、↑/↓ 历史（保留未发草稿）与 `Ctrl+R` 反向历史搜索、`/` 命令补全、异步 `@` 工作区文件模糊补全、Ctrl+A/E/U/K/W 与 `Del` 前向删除；运行中支持 `Tab` 切换「立即插话纠偏（Steer）」与「排队（Queue）」；支持剪贴板截图粘贴（Ctrl+V / Alt+V）、文件拖拽/路径粘贴自动附带，以及 `/file <路径>` |
 | 历史会话 | 空框按 `←`（或 `/sessions`）打开分栏历史会话浏览器：实时搜索标题/路径/SQLite FTS 全文、Tab 切换全部/当前目录、右侧只读预览与滚动、回车清屏切换、顶部 `+ New conversation`（或 `Ctrl+N` / `/new`）新建会话、`→` / `Esc` 返回 |
 | 图片查看 | `/view`（别名 `/img`、`/image`、`/open`）打开分栏图片画廊，支持 TrueColor 像素预览并一键调起系统看图器打开高清原图 |
 | 审批 | 工具需要提权时在原位以统一钢蓝 `⚠︎` 卡片展示具体命令/路径参数并提问：1/y 允许一次，2/n/Esc 拒绝（支持并发工具队列不死锁） |
 | 提问 | 回答 agent 的提问（`tool-ask-user` 与 `user-questions`），支持模型主动发起单选/多选/自由回复，以及计划模式的计划审批 |
-| 底栏 | 权限模式（Shift+Tab 循环切换）、当前 Agent 预设模式徽章（`/preset` 切换）、`[PLAN]` / `[GOAL]` / `[jobs]` / `[mcp! N]` / `[N img · /view]` / `[verbose]` 状态徽章、宽屏会话标题、实时上下文占用（`ctx 已用/上限 (%)`，压缩后即时回落）、模型名或按键提示；配色随 Omarchy 浅/深色主题自动适配 |
+| 底栏 | 权限模式（Shift+Tab 循环切换）、当前 Agent 预设模式徽章（`/preset` 切换）、`[N/M agents]` 子代理徽章、`[PLAN]` / `[GOAL]` / `[jobs]` / `[mcp! N]` / `[N img · /view]` / `[verbose]` 状态徽章、宽屏会话标题、实时上下文占用（`ctx 已用/上限 (%)`，压缩后即时回落）、模型名或按键/剪贴板复制/Web 热同步提示；配色随 Omarchy 浅/深色主题自动适配 |
 
 | 按键 | 作用 |
 |---|---|
@@ -43,7 +43,7 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | Ctrl+C | 清空输入与待发送附件；均为空时运行中则中断，空闲时连按两次退出 |
 | Ctrl+D | 退出 |
 
-内置命令：`/new`（清屏新建会话）、`/sessions`（别名 `/history`、`/resume`，分栏查看与切换历史会话）、`/prev`（切回上一会话）、`/rename <标题>`（重命名当前会话）、`/fork`（从当前上下文分叉新会话）、`/preset [id|名称]`（交互式切换与 Web 同步的 Agent 预设模式：标准/无子代理/PTC/极简/创造及自定义模式）、`/model [名称|强度]`（交互式切换模型与推理强度）、`/mode [名称]`（查看或切换权限模式 / Agent 预设模式）、`/mcp [probe|restart <名>]`（查看、探测或重启 MCP 服务）、`/diff [序号|文件]`（查看彩色统一 Diff）、`/usage`（查看会话累计 Token 与缓存命中率）、`/context`（拆解上下文占比）、`/file [路径...|clear]`（别名 `/attach`、`/paste`）、`/view [编号|latest|路径]`（别名 `/img`、`/image`、`/open`，预览图片或用系统看图器打开）、`/copy [code]`（复制最后回复或代码块）、`/help`、`/export [路径]`（导出对话为 Markdown）、`/skills`（列出已安装技能，直接输入 `/<技能名>` 可触发）、`/jobs [tail|kill <id>]`（查看、追踪输出或终止后台任务）、`/steer <消息>`、`/queue [消息|clear]`、`/exit`；dsh 命令注册表里的命令（`/plan`、`/goal`、`/compact`、`/permission`）照常执行，还没有会话时会先创建会话。默认自动跟随 Web 端 `agent-preset-registry` 的默认模式（启动时也支持 `cap --preset <id>` 临时指定）。
+内置命令：`/new`（清屏新建会话）、`/sessions`（别名 `/history`、`/resume`，分栏查看与切换历史会话）、`/prev`（切回上一会话）、`/rename <标题>`（重命名当前会话）、`/fork`（从当前上下文分叉新会话）、`/preset [id|名称]`（交互式切换与 Web 同步的 Agent 预设模式：标准/无子代理/PTC/极简/创造及自定义模式）、`/model [名称|强度]`（交互式切换模型与推理强度）、`/mode [名称]`（查看或切换权限模式 / Agent 预设模式）、`/mcp [probe|restart <名>]`（查看、探测或重启 MCP 服务）、`/diff [序号|文件]`（查看彩色统一 Diff）、`/usage`（查看会话累计 Token 与缓存命中率）、`/context`（拆解上下文占比）、`/file [路径...|clear]`（别名 `/attach`、`/paste`）、`/view [编号|latest|路径]`（别名 `/img`、`/image`、`/open`，预览图片或用系统看图器打开）、`/copy [code]`（复制最后回复或代码块）、`/help`、`/export [路径]`（导出对话为 Markdown）、`/skills`（列出已安装技能，直接输入 `/<技能名>` 可触发）、`/agents`（打开分栏子代理检查与中断面板，查看各子代理模型、状态与输出，支持 `x` 中断，亦支持 `/agents stop <名|id>`）、`/jobs [tail|kill <id>]`（查看、追踪输出或终止后台任务）、`/steer <消息>`、`/queue [消息|clear]`、`/exit`；dsh 命令注册表里的命令（`/plan`、`/goal`、`/compact`、`/permission`）照常执行，还没有会话时会先创建会话。默认自动跟随 Web 端 `agent-preset-registry` 的默认模式（启动时也支持 `cap --preset <id>` 临时指定）。
 
 会话在发出第一条消息时才创建，只打开界面不会留下空会话。退出时清除输入框并打印恢复命令。界面运行期间 console 输出写入 `$DSH_HOME/logs/tui.log`，输入历史保存在 `$DSH_HOME/tui-history.json`。
 
@@ -56,8 +56,10 @@ cap --resume <session> # 恢复指定会话（也可用 cap -r <session>）
 | `src/attachments.ts` | 图片魔数识别、拖放与路径解析、Wayland/X11 剪贴板读取 |
 | `src/images.ts` | 24-bit TrueColor 半块（`▀`）图片渲染、本地图片路径提取与系统看图器启动 |
 | `src/workspace.ts` | 工作区 `@` 文件模糊搜索、代码块提取与 Wayland/X11 剪贴板写入 |
-| `src/web-config.ts` | 自动从 Web profile 继承模型路由、默认模型、MCP 配置与 Agent 预设默认设置 |
+| `src/web-config.ts` | 自动从 Web profile 继承模型路由、默认模型、MCP 配置、子代理设置与 Agent 预设默认设置 |
 | `src/web-presets.ts` | 加载 Web 内置预设与 `$DSH_HOME/profiles/web/cordis.patch.yml` 自定义预设到 `agent-preset-registry` |
+| `src/web-sync.ts` | 监听 `$DSH_HOME/profiles/web/cordis.patch.yml`，原地热同步子代理并发/深度限制与子代理模型路由设置 |
+| `src/clipboard-watch.ts` | 零轮询监听 Wayland 剪贴板复制并在底栏显示轻提示 |
 | `src/ui/App.tsx` | 布局与全局按键 |
 | `src/ui/views.tsx` | 头部、对话条目、运行状态、底栏、审批框、恢复列表 |
 | `src/ui/input.tsx` | 输入框 |

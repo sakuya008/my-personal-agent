@@ -61,8 +61,8 @@ function flattenPatchRows(entries: readonly unknown[]): PatchRow[] {
   return flat
 }
 
-function readWebPatchRows(dshHome: string): PatchRow[] {
-  const file = join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+function readProfilePatchRows(dshHome: string, profileName: string): PatchRow[] {
+  const file = join(dshHome, 'profiles', profileName, 'cordis.patch.yml')
   let text: string
   try {
     text = readFileSync(file, 'utf8')
@@ -76,6 +76,34 @@ function readWebPatchRows(dshHome: string): PatchRow[] {
   } catch {
     return []
   }
+}
+
+function readWebPatchRows(dshHome: string): PatchRow[] {
+  return readProfilePatchRows(dshHome, 'web')
+}
+
+/**
+ * Check whether `$DSH_HOME/profiles/<profileName>/cordis.patch.yml` explicitly configures `rowId`
+ * (so live Web-to-TUI hot-sync never clobbers a TUI-specific override).
+ * @param dshHome - active `$DSH_HOME` root directory.
+ * @param profileName - profile directory name (e.g. `'tui'`).
+ * @param rowId - Cordis loader row id.
+ * @returns `true` when the profile patch has a non-disabled config entry for `rowId`.
+ */
+export function hasProfileRowOverride(dshHome: string, profileName: string, rowId: string): boolean {
+  const rows = readProfilePatchRows(dshHome, profileName)
+  let hasConfig = false
+  let disabled = false
+  for (const row of rows) {
+    if (row.id !== rowId) continue
+    if (row.disabled === true) {
+      disabled = true
+      continue
+    }
+    if (row.disabled === false) disabled = false
+    if (row.config !== undefined) hasConfig = true
+  }
+  return !disabled && hasConfig
 }
 
 /**

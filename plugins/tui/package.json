@@ -1,7 +1,7 @@
 {
   "name": "my-personal-agent-tui",
   "description": "Terminal UI for Captura: an interactive Ink front end installed into a dsh profile as a plugin bundle",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "private": true,
   "type": "module",
   "exports": {

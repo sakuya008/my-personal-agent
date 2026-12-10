@@ -35,9 +35,13 @@
       })
 
 - id: subagent
-  config: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .readWebRowConfig(dshHomePath(), 'subagent', {})
+  config:
+    maxDepth: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'subagent', {}).maxDepth
+    maxActiveSubagents: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'subagent', {}).maxActiveSubagents
 
 # ── Move the agent plane behind Agent presets (mirroring dsh-web-app) ──────────
 - id: tool-plugin-manager
@@ -122,12 +126,16 @@
     # Subagent model routing policy (enabled / allowedModels / defaultModel), inherited from Web.
     - id: subagent-model-selection-settings
       name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
-      config: !!js >-
-        process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-          .readWebRowConfig(dshHomePath(), 'subagent-model-selection-settings', {
-            enabled: false,
-            allowedModels: [],
-          })
+      config:
+        enabled: !!js >-
+          process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+            .readWebRowConfig(dshHomePath(), 'subagent-model-selection-settings', { enabled: false }).enabled
+        allowedModels: !!js >-
+          process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+            .readWebRowConfig(dshHomePath(), 'subagent-model-selection-settings', { allowedModels: [] }).allowedModels
+        defaultModel: !!js >-
+          process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+            .readWebRowConfig(dshHomePath(), 'subagent-model-selection-settings', {}).defaultModel
 
     # Office document suite (Word/Excel/PPT/PDF) matching Web.
     - id: office-kit
