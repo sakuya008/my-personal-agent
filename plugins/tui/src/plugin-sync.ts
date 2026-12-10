@@ -43,10 +43,29 @@ export interface SyncState {
   readonly managedLinks: Readonly<Record<string, string>>
   /** Bundles the user keeps out of the TUI even when Web enables them. */
   readonly exclude: readonly string[]
+  /** Bundles that failed to start in the TUI, skipped until their installed version changes or a retry clears them. */
+  readonly failed: Readonly<Record<string, FailedBundle>>
+}
+
+/** One remembered TUI load failure. */
+export interface FailedBundle {
+  /** Package version that failed; another installed version is tried again. */
+  readonly version: string
+  /** Why it was judged failed, for the plugin panel. */
+  readonly reason: string
+  /** When it failed, in epoch milliseconds. */
+  readonly at: number
+}
+
+/** What sync knows about one package it may load. */
+export interface PackageFacts {
+  readonly version: string
+  /** False when the package declares `dsh.bundle.tui: false`. */
+  readonly tui: boolean
 }
 
 /** Why a Web bundle is not loaded in the TUI. */
-export type SkipReason = 'web-only' | 'excluded' | 'not-installed'
+export type SkipReason = 'web-only' | 'excluded' | 'not-installed' | 'unsupported' | 'failed'
 
 /** Inputs of {@link planBundles}, read from disk by the caller. */
 export interface BundlePlanInput {
@@ -58,6 +77,8 @@ export interface BundlePlanInput {
   readonly isShipped: (name: string) => boolean
   /** Real directory of the package inside the Web profile, when the Web profile installed it. */
   readonly webInstalledDir: (name: string) => string | undefined
+  /** Version and TUI support of an available package; omitted means version unknown and supported. */
+  readonly packageFacts?: (name: string, linkedDir: string | undefined) => PackageFacts | undefined
 }
 
 /** The TUI manifest and links one sync pass should produce. */
@@ -71,7 +92,7 @@ export interface BundlePlan {
   readonly skipped: readonly { readonly name: string; readonly reason: SkipReason }[]
 }
 
-const EMPTY_STATE: SyncState = { managedBundles: [], managedLinks: {}, exclude: [] }
+const EMPTY_STATE: SyncState = { managedBundles: [], managedLinks: {}, exclude: [], failed: {} }
 
 /**
  * Compute the TUI bundle list and link dependencies that mirror the Web profile.
@@ -94,17 +115,24 @@ export function planBundles(input: BundlePlanInput): BundlePlan {
       skipped.push({ name, reason: 'excluded' })
       continue
     }
-    if (input.isShipped(name)) {
-      managed.push(name)
-      continue
-    }
-    const dir = input.webInstalledDir(name)
-    if (dir === undefined) {
+    const shipped = input.isShipped(name)
+    const dir = shipped ? undefined : input.webInstalledDir(name)
+    if (!shipped && dir === undefined) {
       skipped.push({ name, reason: 'not-installed' })
       continue
     }
+    const facts = input.packageFacts?.(name, dir)
+    if (facts?.tui === false) {
+      skipped.push({ name, reason: 'unsupported' })
+      continue
+    }
+    const failure = input.state.failed[name]
+    if (failure !== undefined && (facts === undefined || facts.version === failure.version)) {
+      skipped.push({ name, reason: 'failed' })
+      continue
+    }
     managed.push(name)
-    links[name] = dir
+    if (dir !== undefined) links[name] = dir
   }
   const dependencies: Record<string, string> = { ...input.tuiDependencies }
   for (const [name, dir] of Object.entries(input.state.managedLinks)) {
@@ -164,7 +192,63 @@ export function readSyncState(tuiDir: string): SyncState {
     managedBundles: stringArray(raw.managedBundles),
     managedLinks: stringRecord(raw.managedLinks),
     exclude: stringArray(raw.exclude),
+    failed: failedRecord(raw.failed),
   }
+}
+
+function failedRecord(value: unknown): Record<string, FailedBundle> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const out: Record<string, FailedBundle> = {}
+  for (const [name, item] of Object.entries(value)) {
+    if (typeof item !== 'object' || item === null) continue
+    const { version, reason, at } = item as Record<string, unknown>
+    if (typeof version !== 'string' || typeof reason !== 'string') continue
+    out[name] = { version, reason, at: typeof at === 'number' ? at : 0 }
+  }
+  return out
+}
+
+/**
+ * Rewrite the user-editable parts of the sync state: the exclusion list and remembered failures.
+ * @param tuiDir - the TUI profile directory.
+ * @param update - produces the next exclusion list and failures from the current state.
+ */
+export function updateSyncState(
+  tuiDir: string,
+  update: (state: SyncState) => Pick<SyncState, 'exclude' | 'failed'>,
+): void {
+  const state = readSyncState(tuiDir)
+  const next = update(state)
+  writeJsonAtomic(join(tuiDir, SYNC_STATE_FILE), { ...state, exclude: [...next.exclude], failed: { ...next.failed } })
+}
+
+/**
+ * Directory of a package the TUI can load: its link target, or the installation's copy.
+ * @param name - package name.
+ * @param linkedDir - the Web profile copy a link points at, for third-party packages.
+ * @returns the directory, or undefined when the package cannot be found.
+ */
+export function packageDir(name: string, linkedDir?: string): string | undefined {
+  if (linkedDir !== undefined) return linkedDir
+  const base = process.argv[1]
+  if (typeof base !== 'string' || base === '') return undefined
+  try {
+    return dirname(createRequire(base).resolve(`${name}/package.json`))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Read a package's version and declared TUI support.
+ * @param dir - the package directory.
+ * @returns the facts, or undefined when the manifest is unreadable.
+ */
+export function readPackageFacts(dir: string | undefined): PackageFacts | undefined {
+  if (dir === undefined) return undefined
+  const manifest = readJson<{ version?: unknown; dsh?: { bundle?: { tui?: unknown } } }>(join(dir, 'package.json'))
+  if (manifest === undefined) return undefined
+  return { version: typeof manifest.version === 'string' ? manifest.version : '0.0.0', tui: manifest.dsh?.bundle?.tui !== false }
 }
 
 /**
@@ -255,6 +339,7 @@ export function syncBundles(dshHome: string, options: {
     state,
     isShipped: options.isShipped ?? isShippedPackage,
     webInstalledDir: name => webInstalledDir(webDir, name),
+    packageFacts: (name, linked) => readPackageFacts(packageDir(name, linked)),
   })
   for (const [name, dir] of Object.entries(plan.managedLinks)) ensureLink(tuiDir, name, dir)
   const changed = JSON.stringify(tuiBundles) !== JSON.stringify(plan.bundles)
@@ -277,6 +362,7 @@ export function syncBundles(dshHome: string, options: {
     managedBundles: plan.managedBundles,
     managedLinks: { ...keptStale, ...plan.managedLinks },
     exclude: state.exclude,
+    failed: state.failed,
   }
   if (JSON.stringify(nextState) !== JSON.stringify(state) || !existsSync(join(tuiDir, SYNC_STATE_FILE))) {
     writeJsonAtomic(join(tuiDir, SYNC_STATE_FILE), nextState)
@@ -332,7 +418,7 @@ export type SettingsBaselines = Map<string, Record<string, unknown>>
  * @param webConfigs - Web row id to plain config.
  * @param baselines - TUI composition configs from before the first sync write; filled on first use.
  * @param skip - row ids left alone (TUI overrides and separately synced rows).
- * @returns ids of the entries that were updated.
+ * @returns ids of the entries whose volatile values changed.
  */
 export async function syncSettings(
   entries: Iterable<SyncEntry>,
@@ -350,7 +436,8 @@ export async function syncSettings(
     const raw = entry.options.config
     // A root `!!js` config is composed as a whole; replacing it field by field would drop the expression.
     if (raw !== undefined && !isPlainRecord(raw)) continue
-    const paths = volatileEntries(fiber.effectiveConfig).map(({ path }) => path)
+    const refs = volatileEntries(fiber.effectiveConfig)
+    const paths = refs.map(({ path }) => path)
     if (paths.length === 0) continue
     let baseline = baselines.get(id)
     if (baseline === undefined) {
@@ -364,8 +451,11 @@ export async function syncSettings(
       if (value !== undefined) setPath(next, path, structuredClone(value))
     }
     if (JSON.stringify(next) === JSON.stringify(raw ?? {})) continue
+    const before = JSON.stringify(refs.map(({ ref }) => ref.get()))
     await entry.update({ config: next })
-    updated.push(id)
+    // Replacing an expression with the value it already evaluated to changes nothing worth reporting.
+    const after = JSON.stringify(volatileEntries(entry.fiber?.effectiveConfig).map(({ ref }) => ref.get()))
+    if (after !== before) updated.push(id)
   }
   return updated
 }
@@ -402,7 +492,7 @@ export function formatPluginSyncToast(event: PluginSyncEvent): string {
     case 'settings':
       return `Synced Web settings (${list(event.ids)})`
     case 'load-failed':
-      return `Web plugin could not load in TUI: ${list(event.names)}`
+      return `Web plugin could not load in TUI and is skipped (see /plugins): ${list(event.names)}`
     case 'skipped':
       return `Web plugin not available in TUI (not installed): ${list(event.names)}`
   }
@@ -426,17 +516,6 @@ export interface WebPluginSync {
   syncNow(): Promise<void>
   /** Stop watching and cancel scheduled passes. */
   stop(): void
-}
-
-function bundlePackageDir(name: string, links: Readonly<Record<string, string>>): string | undefined {
-  if (links[name] !== undefined) return links[name]
-  const base = process.argv[1]
-  if (typeof base !== 'string' || base === '') return undefined
-  try {
-    return dirname(createRequire(base).resolve(`${name}/package.json`))
-  } catch {
-    return undefined
-  }
 }
 
 /**
@@ -476,6 +555,8 @@ export function startWebPluginSync(options: {
   let rerun = false
   let lastSkipped = ''
   let firstPass = true
+  // Bundles a failure check just dropped; their removal is already reported as a failure.
+  const failedNow = new Set<string>()
 
   const report = (event: PluginSyncEvent): void => {
     if (!stopped) onEvent?.(event)
@@ -525,17 +606,29 @@ export function startWebPluginSync(options: {
     if (ids.length > 0) report({ kind: 'settings', ids })
   }
 
+  // A bundle whose rows did not start is remembered, removed from the TUI manifest by the next
+  // pass, and skipped until its version changes or the plugin panel retries it.
   const checkLoaded = (names: readonly string[], links: Readonly<Record<string, string>>): void => {
     const byId = new Map([...loader()?.entries() ?? []].flatMap(entry => entry.options.id === undefined ? [] : [[entry.options.id, entry] as const]))
-    const failed = names.filter((name) => {
-      const dir = bundlePackageDir(name, links)
+    const failures: Record<string, FailedBundle> = {}
+    for (const name of names) {
+      const dir = packageDir(name, links[name])
       const ids = dir === undefined ? [] : bundleRowIds(dir)
-      return ids.some((id) => {
+      const bad = ids.find((id) => {
         const entry = byId.get(id)
-        return entry === undefined || entry.fiber?.state === FIBER_FAILED
+        return entry === undefined || entry.fiber === undefined || entry.fiber.state === FIBER_FAILED
       })
-    })
-    if (failed.length > 0) report({ kind: 'load-failed', names: failed })
+      if (bad === undefined) continue
+      const entry = byId.get(bad)
+      const reason = entry === undefined ? `row ${bad} was not created` : entry.fiber === undefined ? `row ${bad} could not be imported` : `row ${bad} failed to start`
+      failures[name] = { version: readPackageFacts(dir)?.version ?? '0.0.0', reason, at: Date.now() }
+    }
+    const failed = Object.keys(failures)
+    if (failed.length === 0) return
+    updateSyncState(join(dshHome, 'profiles', 'tui'), state => ({ exclude: state.exclude, failed: { ...state.failed, ...failures } }))
+    for (const name of failed) failedNow.add(name)
+    report({ kind: 'load-failed', names: failed })
+    void syncNow()
   }
 
   const pass = async (): Promise<void> => {
@@ -547,7 +640,9 @@ export function startWebPluginSync(options: {
       if (key !== lastSkipped && missing.length > 0) report({ kind: 'skipped', names: missing })
       lastSkipped = key
       if (result.changed) {
-        report({ kind: 'bundles', added: result.plan.added, removed: result.plan.removed })
+        const removed = result.plan.removed.filter(name => !failedNow.has(name))
+        failedNow.clear()
+        if (result.plan.added.length > 0 || removed.length > 0) report({ kind: 'bundles', added: result.plan.added, removed })
         // The HMR watcher applies the manifest; settings of newly loaded rows follow once it settles.
         for (const ms of settleMs) later(ms, () => { void settingsPass().catch(() => {}) })
         const added = result.plan.added
@@ -619,4 +714,149 @@ export function startWebPluginSync(options: {
       watcher = undefined
     },
   }
+}
+
+// ── Plugin panel ───────────────────────────────────────────────────────────────
+
+/** Where a panel row comes from. */
+export type PluginSource = 'tui' | 'web' | 'available'
+
+/** What a panel row's bundle is doing in this TUI. */
+export type PluginStatus = 'running' | 'starting' | 'failed' | 'excluded' | 'unsupported' | 'not-installed' | 'web-only' | 'off'
+
+/** One row of the `/plugins` panel. */
+export interface PluginRow {
+  readonly name: string
+  readonly title: string
+  readonly source: PluginSource
+  readonly status: PluginStatus
+  /** Failure reason or other explanation. */
+  readonly detail?: string
+  /** Whether the panel may switch this bundle on or off in the Web profile. */
+  readonly canToggleWeb: boolean
+}
+
+/** Catalog inputs of {@link describePlugins}, from the installation's bundle lists. */
+export interface PluginCatalog {
+  /** Bundles the installation ships, off until a profile selects them. */
+  readonly optional: readonly string[]
+  /** Bundles never shown in the panel (application bundles such as dsh-base). */
+  readonly hidden: ReadonlySet<string>
+  /** Bundles that run only in the desktop application. */
+  readonly desktopOnly: ReadonlySet<string>
+}
+
+function readTitle(dir: string | undefined, name: string): string {
+  if (dir !== undefined) {
+    for (const language of ['zh', 'en']) {
+      const title = readJson<{ meta?: { title?: unknown } }>(join(dir, 'locale', `${language}.json`))?.meta?.title
+      if (typeof title === 'string' && title !== '') return title
+    }
+  }
+  return displayName(name)
+}
+
+/**
+ * Describe every bundle the panel lists, in display order: Web-enabled bundles, TUI-only bundles,
+ * then shipped optional bundles Web has not enabled.
+ * @param dshHome - active `$DSH_HOME`.
+ * @param entries - the TUI Loader's entries, for running state.
+ * @param catalog - the installation's bundle lists.
+ * @param isShipped - whether the installation ships a package.
+ * @returns the rows; empty when either profile manifest is unreadable.
+ */
+export function describePlugins(
+  dshHome: string,
+  entries: Iterable<SyncEntry>,
+  catalog: PluginCatalog,
+  isShipped: (name: string) => boolean = isShippedPackage,
+): PluginRow[] {
+  const webDir = join(dshHome, 'profiles', 'web')
+  const tuiDir = join(dshHome, 'profiles', 'tui')
+  const web = readJson<ProfileManifest>(join(webDir, 'package.json'))
+  const tui = readJson<ProfileManifest>(join(tuiDir, 'package.json'))
+  if (web === undefined || tui === undefined) return []
+  const state = readSyncState(tuiDir)
+  const webBundles = stringArray(web.dsh?.profile?.bundles)
+  const tuiBundles = stringArray(tui.dsh?.profile?.bundles)
+  const byId = new Map([...entries].flatMap(entry => entry.options.id === undefined ? [] : [[entry.options.id, entry] as const]))
+  const runState = (dir: string | undefined): PluginStatus => {
+    const ids = dir === undefined ? [] : bundleRowIds(dir)
+    if (ids.some(id => byId.get(id)?.fiber?.state === FIBER_FAILED)) return 'failed'
+    return ids.every(id => byId.get(id)?.fiber?.state === FIBER_ACTIVE || byId.get(id)?.options.disabled === true) ? 'running' : 'starting'
+  }
+  const rows: PluginRow[] = []
+  const seen = new Set<string>()
+  const managed = new Set(state.managedBundles)
+  for (const name of webBundles) {
+    // A bundle the TUI profile lists itself stays in the TUI whatever Web selects, so it is shown with the TUI rows.
+    if (seen.has(name) || catalog.hidden.has(name) || (tuiBundles.includes(name) && !managed.has(name))) continue
+    seen.add(name)
+    const linked = isShipped(name) ? undefined : webInstalledDir(webDir, name)
+    const dir = packageDir(name, linked)
+    const base = { name, title: readTitle(dir, name), source: 'web' as const, canToggleWeb: true }
+    const failure = state.failed[name]
+    if (WEB_ONLY_BUNDLES.includes(name)) rows.push({ ...base, status: 'web-only' })
+    else if (state.exclude.includes(name)) rows.push({ ...base, status: 'excluded' })
+    else if (dir === undefined) rows.push({ ...base, status: 'not-installed' })
+    else if (readPackageFacts(dir)?.tui === false) rows.push({ ...base, status: 'unsupported', detail: 'the plugin declares it does not support the TUI' })
+    else if (failure !== undefined && !tuiBundles.includes(name)) rows.push({ ...base, status: 'failed', detail: `${failure.reason} (version ${failure.version})` })
+    else if (!tuiBundles.includes(name)) rows.push({ ...base, status: 'starting' })
+    else rows.push({ ...base, status: runState(dir) })
+  }
+  for (const name of tuiBundles) {
+    if (seen.has(name) || managed.has(name) || catalog.hidden.has(name) || name === 'my-personal-agent-tui') continue
+    seen.add(name)
+    const dir = packageDir(name, webInstalledDir(webDir, name))
+    rows.push({ name, title: readTitle(dir, name), source: 'tui', status: runState(dir), detail: 'listed by the TUI profile', canToggleWeb: false })
+  }
+  for (const name of catalog.optional) {
+    if (seen.has(name) || catalog.hidden.has(name) || catalog.desktopOnly.has(name) || !isShipped(name)) continue
+    seen.add(name)
+    rows.push({ name, title: readTitle(packageDir(name), name), source: 'available', status: 'off', canToggleWeb: true })
+  }
+  return rows
+}
+
+/**
+ * Switch a bundle on or off in the Web profile manifest; Web and the TUI both follow the change.
+ * @param dshHome - active `$DSH_HOME`.
+ * @param name - bundle package name.
+ * @param enabled - the selection to write.
+ * @returns whether the manifest changed.
+ */
+export function setWebBundleEnabled(dshHome: string, name: string, enabled: boolean): boolean {
+  const file = join(dshHome, 'profiles', 'web', 'package.json')
+  const web = readJson<ProfileManifest>(file)
+  if (web === undefined) return false
+  const bundles = stringArray(web.dsh?.profile?.bundles)
+  const next = enabled ? (bundles.includes(name) ? bundles : [...bundles, name]) : bundles.filter(item => item !== name)
+  if (JSON.stringify(next) === JSON.stringify(bundles)) return false
+  writeJsonAtomic(file, { ...web, dsh: { ...web.dsh, profile: { ...web.dsh?.profile, bundles: next } } })
+  return true
+}
+
+/**
+ * Keep a Web bundle out of the TUI, or let it in again.
+ * @param dshHome - active `$DSH_HOME`.
+ * @param name - bundle package name.
+ * @param excluded - whether the TUI skips it.
+ */
+export function setTuiExcluded(dshHome: string, name: string, excluded: boolean): void {
+  updateSyncState(join(dshHome, 'profiles', 'tui'), state => ({
+    exclude: excluded ? [...new Set([...state.exclude, name])] : state.exclude.filter(item => item !== name),
+    failed: state.failed,
+  }))
+}
+
+/**
+ * Forget a remembered failure so the next pass loads the bundle again.
+ * @param dshHome - active `$DSH_HOME`.
+ * @param name - bundle package name.
+ */
+export function retryTuiBundle(dshHome: string, name: string): void {
+  updateSyncState(join(dshHome, 'profiles', 'tui'), (state) => {
+    const { [name]: _dropped, ...failed } = state.failed
+    return { exclude: state.exclude, failed }
+  })
 }

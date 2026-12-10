@@ -13,26 +13,32 @@
 # saved in the Web Settings → Models page automatically apply to `cap`. Profile-level overrides in
 # `$DSH_HOME/profiles/tui/cordis.patch.yml` still run after this layer and take precedence.
 - id: llm-pi-ai
-  config: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .readWebRowConfig(dshHomePath(), 'llm-pi-ai', {
-        providers: {
-          local: {
-            displayName: 'Local',
-            api: 'openai-completions',
-            baseURL: 'http://127.0.0.1:8080/v1',
-            models: [{ id: 'local', name: 'Local model', contextWindow: 32768 }],
+  config:
+    # One expression per field, so plugin-sync can replace the value in place when Web edits it.
+    providers: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'llm-pi-ai', {
+          providers: {
+            local: {
+              displayName: 'Local',
+              api: 'openai-completions',
+              baseURL: 'http://127.0.0.1:8080/v1',
+              models: [{ id: 'local', name: 'Local model', contextWindow: 32768 }],
+            },
           },
-        },
-      })
+        }).providers
 
 - id: agent-default-model
-  config: !!js >-
-    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
-      .readWebRowConfig(dshHomePath(), 'agent-default-model', {
-        provider: 'local',
-        model: 'local',
-      })
+  config:
+    provider: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'agent-default-model', { provider: 'local', model: 'local' }).provider
+    model: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'agent-default-model', { provider: 'local', model: 'local' }).model
+    reasoningEffort: !!js >-
+      process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+        .readWebRowConfig(dshHomePath(), 'agent-default-model', { provider: 'local', model: 'local' }).reasoningEffort
 
 - id: subagent
   config:

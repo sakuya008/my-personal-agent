@@ -32,6 +32,7 @@ import {
   InboxDock,
   ItemView,
   ModelPicker,
+  PluginPanel,
   PresetPicker,
   projectTranscript,
   QuestionPrompt,
@@ -51,7 +52,7 @@ import {
 /** Wait for window-manager resize animations to settle before clearing and replaying the screen. */
 const RESIZE_REPAINT_DELAY_MS = 120
 
-type ActiveModal = 'approval' | 'question' | 'model' | 'preset' | 'agents' | 'image' | 'session' | null
+type ActiveModal = 'approval' | 'question' | 'model' | 'preset' | 'plugins' | 'agents' | 'image' | 'session' | null
 
 interface AppProps {
   readonly engine: TuiEngine
@@ -97,6 +98,7 @@ export function App({
   const [modelChoice, setModelChoice] = useState(0)
   const [effortIndex, setEffortIndex] = useState(0)
   const [presetChoice, setPresetChoice] = useState(0)
+  const [pluginChoice, setPluginChoice] = useState(0)
   const [subagentChoice, setSubagentChoice] = useState(0)
   const [subagentPreviewScroll, setSubagentPreviewScroll] = useState(0)
   const [subagentFocus, setSubagentFocus] = useState<SubagentPanelFocus>('list')
@@ -155,7 +157,9 @@ export function App({
         ? 'model'
         : state.presetChoices !== null
           ? 'preset'
-          : state.subagentPanel !== null
+          : state.pluginPanel !== null
+            ? 'plugins'
+            : state.subagentPanel !== null
             ? 'agents'
             : state.imageViewer !== null
               ? 'image'
@@ -304,6 +308,24 @@ export function App({
     const eIdx = state.effort === undefined ? -1 : efforts.findIndex(level => String(level) === state.effort)
     setEffortIndex(eIdx >= 0 ? eIdx : Math.max(0, efforts.length - 1))
   }, [state.modelChoices, state.provider, state.model, state.effort])
+
+  // The plugin selection follows the same plugin when a refresh moves it between groups.
+  const pluginRowsBefore = useRef<readonly { readonly name: string }[] | null>(null)
+  useEffect(() => {
+    const before = pluginRowsBefore.current
+    const rows = state.pluginPanel?.rows ?? null
+    pluginRowsBefore.current = rows
+    if (rows === null) return
+    if (before === null) {
+      setPluginChoice(0)
+      return
+    }
+    setPluginChoice((current) => {
+      const name = before[Math.min(current, before.length - 1)]?.name
+      const index = name === undefined ? -1 : rows.findIndex(row => row.name === name)
+      return index >= 0 ? index : Math.min(current, Math.max(0, rows.length - 1))
+    })
+  }, [state.pluginPanel])
 
   useEffect(() => {
     const presets = state.presetChoices
@@ -625,6 +647,19 @@ export function App({
       }
       return
     }
+    if (activeModal === 'plugins' && state.pluginPanel !== null) {
+      const rows = state.pluginPanel.rows
+      const safeIdx = Math.min(pluginChoice, Math.max(0, rows.length - 1))
+      const active = rows[safeIdx]
+      if (key.escape || (key.ctrl && input === 'c') || input === 'q') engine.closePluginPanel()
+      else if (rows.length === 0) return
+      else if (key.upArrow) setPluginChoice((safeIdx + rows.length - 1) % rows.length)
+      else if (key.downArrow) setPluginChoice((safeIdx + 1) % rows.length)
+      else if (active !== undefined && (key.return || input === ' ')) engine.pluginPanelAction(active, 'toggle-web')
+      else if (active !== undefined && input === 'x') engine.pluginPanelAction(active, 'exclude')
+      else if (active !== undefined && input === 'r') engine.pluginPanelAction(active, 'retry')
+      return
+    }
     if (activeModal === 'agents' && state.subagentPanel !== null) {
       const total = orderedSubagents.length
       const stepSubagent = (delta: number): void => {
@@ -879,6 +914,13 @@ export function App({
             selected={Math.min(presetChoice, Math.max(0, state.presetChoices.length - 1))}
             currentPreset={state.agentPreset}
             locked={state.agentPresetLocked}
+            maxCols={dynamicMaxWidth}
+          />
+        )}
+        {activeModal === 'plugins' && state.pluginPanel !== null && (
+          <PluginPanel
+            rows={state.pluginPanel.rows}
+            selected={Math.min(pluginChoice, Math.max(0, state.pluginPanel.rows.length - 1))}
             maxCols={dynamicMaxWidth}
           />
         )}

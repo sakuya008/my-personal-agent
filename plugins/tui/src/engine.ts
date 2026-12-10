@@ -43,7 +43,11 @@ import {
 import { isSubagentsDisabled, readWebDefaultPresetId } from './web-config.ts'
 import { resolvePreferredLocale, resolvePresetDisplayMeta } from './web-presets.ts'
 import { formatWebSubagentSyncToast, startWebSubagentConfigWatcher, type WebSubagentConfigWatcher } from './web-sync.ts'
-import { formatPluginSyncToast, startWebPluginSync, type WebPluginSync } from './plugin-sync.ts'
+import {
+  describePlugins, formatPluginSyncToast, retryTuiBundle, setTuiExcluded, setWebBundleEnabled, startWebPluginSync,
+  type PluginRow, type SyncEntry, type WebPluginSync,
+} from './plugin-sync.ts'
+import { DESKTOP_ONLY_BUNDLES, HIDDEN_BUNDLES, OPTIONAL_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import { extractLastCodeBlock, writeClipboard } from './workspace.ts'
 import {
   cleanupTempImages,
@@ -279,6 +283,8 @@ export interface TuiState {
   readonly images: readonly ConversationImage[]
   readonly modelChoices: readonly ModelChoice[] | null
   readonly presetChoices: readonly PresetChoice[] | null
+  /** Rows of the `/plugins` panel while it is open. */
+  readonly pluginPanel: { readonly rows: readonly PluginRow[] } | null
   readonly question: PendingQuestion | null
   readonly pendingAttachments: readonly PendingAttachment[]
   readonly inbox: readonly InboxEntry[]
@@ -335,6 +341,7 @@ const BUILTIN_COMMANDS: readonly CommandChoice[] = [
   { name: 'export', description: 'Export conversation to Markdown (/export [path])' },
   { name: 'skills', description: 'List installed skills available to the agent' },
   { name: 'agents', description: 'Inspect subagents, models, output, or interrupt (/agents [stop <name|id>])' },
+  { name: 'plugins', description: 'Plugins synced from Web: status, switch on/off, keep out of TUI, retry (/plugins)' },
   { name: 'jobs', description: 'List, tail, or kill background jobs (/jobs [tail|kill <id>])' },
   { name: 'steer', description: 'Steer the running agent immediately (/steer <msg>)' },
   { name: 'queue', description: 'Queue a follow-up or clear queued items (/queue clear)' },
@@ -926,6 +933,7 @@ export class TuiEngine {
       images: [],
       modelChoices: null,
       presetChoices: null,
+      pluginPanel: null,
       question: null,
       pendingAttachments: [],
       inbox: [],
@@ -1222,7 +1230,10 @@ export class TuiEngine {
     this.webPluginSync = startWebPluginSync({
       ctx: this.ctx,
       dshHome: this.dshHome,
-      onEvent: (event) => { this.toastListener?.(formatPluginSyncToast(event)) },
+      onEvent: (event) => {
+        this.toastListener?.(formatPluginSyncToast(event))
+        this.refreshPluginPanel()
+      },
     })
     this.cliPresetOverride = options.preset
     await this.refreshPresetRoster()
@@ -1365,6 +1376,7 @@ export class TuiEngine {
       question: null,
       modelChoices: null,
       presetChoices: null,
+      pluginPanel: null,
       pendingAttachments: [],
       inbox: [],
       contextUsage: null,
@@ -2404,6 +2416,63 @@ export class TuiEngine {
       },
       ...(fallbackNotice === undefined ? {} : { fallbackNotice }),
     }
+  }
+
+  /** Open the `/plugins` panel listing Web and TUI plugins with their TUI state. */
+  openPluginPanel(): void {
+    this.set({ pluginPanel: { rows: this.pluginRows() } })
+  }
+
+  /** Close the `/plugins` panel. */
+  closePluginPanel(): void {
+    if (this.state.pluginPanel !== null) this.set({ pluginPanel: null })
+  }
+
+  /**
+   * Apply one panel action to a plugin, then re-sync and refresh the panel as the Loader settles.
+   * @param row - the selected panel row.
+   * @param action - `toggle-web` switches the bundle in the Web profile; `exclude` keeps it out of
+   *   (or lets it into) the TUI; `retry` forgets a remembered load failure.
+   */
+  pluginPanelAction(row: PluginRow, action: 'toggle-web' | 'exclude' | 'retry'): void {
+    const home = this.dshHome
+    if (action === 'toggle-web') {
+      if (!row.canToggleWeb) {
+        this.toastListener?.(`${row.title} is listed by the TUI profile and cannot be switched from here`)
+        return
+      }
+      const enable = row.source === 'available'
+      setWebBundleEnabled(home, row.name, enable)
+      this.toastListener?.(`${enable ? 'Enabled' : 'Disabled'} ${row.title} for Web and TUI`)
+    } else if (action === 'exclude') {
+      if (row.source !== 'web') return
+      const exclude = row.status !== 'excluded'
+      setTuiExcluded(home, row.name, exclude)
+      this.toastListener?.(exclude ? `${row.title} stays out of the TUI` : `${row.title} loads in the TUI again`)
+    } else {
+      if (row.status !== 'failed') return
+      retryTuiBundle(home, row.name)
+      this.toastListener?.(`Retrying ${row.title}`)
+    }
+    void this.webPluginSync?.syncNow().then(() => { this.refreshPluginPanel() })
+    for (const ms of [1500, 4000, 8000]) {
+      const timer = setTimeout(() => { this.refreshPluginPanel() }, ms)
+      timer.unref?.()
+    }
+  }
+
+  private refreshPluginPanel(): void {
+    if (this.state.pluginPanel === null) return
+    this.set({ pluginPanel: { rows: this.pluginRows() } })
+  }
+
+  private pluginRows(): PluginRow[] {
+    const entries = (this.ctx.get('loader')?.entries() ?? []) as Iterable<unknown> as Iterable<SyncEntry>
+    return describePlugins(this.dshHome, entries, {
+      optional: OPTIONAL_BUNDLES,
+      hidden: HIDDEN_BUNDLES,
+      desktopOnly: DESKTOP_ONLY_BUNDLES,
+    })
   }
 
   /** Open the interactive Agent preset picker (`/preset`). */
@@ -3459,6 +3528,10 @@ export class TuiEngine {
         mkdirSync(dirname(target), { recursive: true })
         writeFileSync(target, markdown, 'utf8')
         this.notice('ok', `Exported conversation to ${target}`)
+        return undefined
+      }
+      case 'plugins': {
+        this.openPluginPanel()
         return undefined
       }
       case 'skills': {

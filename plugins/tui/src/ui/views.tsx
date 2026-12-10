@@ -26,6 +26,7 @@ import type {
 } from '../engine.ts'
 import { markCells, parseHex, type MarkCell } from '../mark.ts'
 import { modeColor, theme } from '../theme.ts'
+import type { PluginRow } from '../plugin-sync.ts'
 import { displayWidth, Inline, Markdown } from './markdown.tsx'
 import { clipCells as clipPlainCells, clipCellsStart, graphemeSpans, graphemeWidth } from './text.ts'
 
@@ -1494,6 +1495,85 @@ export function Footer({
             )}
         </Text>
       </Box>
+    </Box>
+  )
+}
+
+/** Pad text with spaces to a terminal cell width, counting wide characters as two cells. */
+function padCells(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - displayWidth(text)))
+}
+
+const PLUGIN_STATUS_LABEL: Record<PluginRow['status'], string> = {
+  'running': 'running',
+  'starting': 'starting…',
+  'failed': 'failed · skipped',
+  'excluded': 'kept out of TUI',
+  'unsupported': 'not for TUI',
+  'not-installed': 'not installed',
+  'web-only': 'Web only',
+  'off': 'off',
+}
+
+function pluginStatusColor(status: PluginRow['status']): string {
+  switch (status) {
+    case 'running': return theme.ok
+    case 'failed': return theme.error
+    case 'starting': return theme.cell
+    default: return theme.dim
+  }
+}
+
+/** Plugin list opened by `/plugins`: Web-enabled, TUI-only, and available shipped plugins with their TUI state. */
+export function PluginPanel({ rows, selected, maxCols = 100 }: {
+  rows: readonly PluginRow[]
+  selected: number
+  maxCols?: number
+}): ReactNode {
+  const active = rows[selected]
+  const titleWidth = Math.max(12, Math.min(28, Math.floor(maxCols * 0.35)))
+  const groups: { source: PluginRow['source']; label: string }[] = [
+    { source: 'web', label: 'Enabled in Web (synced to TUI)' },
+    { source: 'tui', label: 'TUI profile only' },
+    { source: 'available', label: 'Available (off)' },
+  ]
+  const hints: string[] = ['↑/↓ select']
+  if (active?.canToggleWeb === true) hints.push(`enter ${active.source === 'available' ? 'enable' : 'disable'} in Web`)
+  if (active?.source === 'web') hints.push(`x ${active.status === 'excluded' ? 'allow in' : 'keep out of'} TUI`)
+  if (active?.status === 'failed') hints.push('r retry')
+  hints.push('esc close')
+  return (
+    <Box marginTop={1} flexDirection="column" flexShrink={0} borderStyle="round" borderColor={theme.beam} paddingX={1}>
+      <Text bold color={theme.beam}>Plugins <Text color={theme.dim}>(managed in Web · changes apply to TUI live)</Text></Text>
+      {rows.length === 0 && <Text color={theme.dim}>No plugin information: the Web or TUI profile manifest is unreadable.</Text>}
+      {groups.map(({ source, label }) => {
+        const members = rows.map((row, index) => ({ row, index })).filter(item => item.row.source === source)
+        if (members.length === 0) return null
+        return (
+          <Box key={source} flexDirection="column">
+            <Text> </Text>
+            <Text color={theme.dim}>{label}</Text>
+            {members.map(({ row, index }) => {
+              const isSelected = index === selected
+              return (
+                <Text key={row.name} color={isSelected ? theme.beam : theme.text} wrap="truncate-end">
+                  {isSelected ? '❯ ' : '  '}
+                  {padCells(clipPlainCells(row.title, titleWidth), titleWidth)}
+                  <Text color={pluginStatusColor(row.status)}> {PLUGIN_STATUS_LABEL[row.status]}</Text>
+                </Text>
+              )
+            })}
+          </Box>
+        )
+      })}
+      {active !== undefined && (
+        <>
+          <Text> </Text>
+          <Text color={theme.dim} wrap="truncate-end">{clipPlainCells(`${active.name}${active.detail === undefined ? '' : ` — ${active.detail}`}`, Math.max(24, maxCols - 6))}</Text>
+        </>
+      )}
+      <Text> </Text>
+      <Text color={theme.dim}>{hints.join(' · ')}</Text>
     </Box>
   )
 }

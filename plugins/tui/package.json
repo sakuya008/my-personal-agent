@@ -1,7 +1,7 @@
 {
   "name": "my-personal-agent-tui",
   "description": "Terminal UI for Captura: an interactive Ink front end installed into a dsh profile as a plugin bundle",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "private": true,
   "type": "module",
   "exports": {
@@ -25,6 +25,7 @@
     "@deepseek-ai/dsh-cordis-host-runner": "workspace:*",
     "@deepseek-ai/dsh-mcp-manager": "workspace:*",
     "@deepseek-ai/dsh-office-kit": "workspace:*",
+    "@deepseek-ai/dsh-official-bundles": "workspace:*",
     "@deepseek-ai/dsh-skill-office": "workspace:*",
     "@deepseek-ai/dsh-workspace-changes": "workspace:*",
     "ink": "^8.0.0",

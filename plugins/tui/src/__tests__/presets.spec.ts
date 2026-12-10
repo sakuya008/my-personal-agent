@@ -454,6 +454,7 @@ describe('App PresetPicker interaction', () => {
       images: [],
       modelChoices: null,
       presetChoices: choices,
+      pluginPanel: null,
       question: null,
       pendingAttachments: [],
       inbox: [],
