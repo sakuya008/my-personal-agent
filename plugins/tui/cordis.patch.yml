@@ -34,6 +34,11 @@
         model: 'local',
       })
 
+- id: subagent
+  config: !!js >-
+    process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+      .readWebRowConfig(dshHomePath(), 'subagent', {})
+
 # ── Move the agent plane behind Agent presets (mirroring dsh-web-app) ──────────
 - id: tool-plugin-manager
   disabled: true
@@ -113,6 +118,16 @@
       config: !!js >-
         process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
           .readWebMcpConfig(dshHomePath())
+
+    # Subagent model routing policy (enabled / allowedModels / defaultModel), inherited from Web.
+    - id: subagent-model-selection-settings
+      name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+      config: !!js >-
+        process.getBuiltinModule('node:module').createRequire(baseUrl)('my-personal-agent-tui/web-config')
+          .readWebRowConfig(dshHomePath(), 'subagent-model-selection-settings', {
+            enabled: false,
+            allowedModels: [],
+          })
 
     # Office document suite (Word/Excel/PPT/PDF) matching Web.
     - id: office-kit
