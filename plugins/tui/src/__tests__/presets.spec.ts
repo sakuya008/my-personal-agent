@@ -347,6 +347,88 @@ describe('TuiEngine Agent preset switching and Web default sync', () => {
     expect(engine.getState().agentPreset).toBe('ptc')
     expect(engine.getState().agentPresetLocked).toBe(false)
   })
+
+  it('replays <Static> header so the top preset name updates immediately on /preset and startup --preset', async () => {
+    const home = trackTemp(makeTempHome(`
+- id: locale
+  name: "@deepseek-ai/dsh-client-locale"
+  config:
+    locale: zh-CN
+- id: agent-preset-registry
+  name: "@deepseek-ai/dsh-agent-preset-registry"
+  config:
+    default: standard
+    selectedDefault: standard
+`))
+    const { engine, setTurnCount } = createMockEngine(home)
+    const stdin = new PassThrough() as PassThrough & { isTTY?: boolean; setRawMode?: () => void; ref?: () => void; unref?: () => void }
+    stdin.isTTY = true
+    stdin.setRawMode = () => {}
+    stdin.ref = () => {}
+    stdin.unref = () => {}
+    const chunks: string[] = []
+    const stdout = new PassThrough() as PassThrough & { columns?: number; rows?: number; isTTY?: boolean }
+    stdout.columns = 100
+    stdout.rows = 30
+    stdout.isTTY = true
+    stdout.on('data', (buf: Buffer) => chunks.push(buf.toString('utf8')))
+
+    const stripAnsi = (text: string): string => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+
+    const inst = render(
+      createElement(App, {
+        engine,
+        version: '1.4.5',
+        background: '#2e3440',
+        initialHistory: [],
+        onPersistHistory: () => {},
+        onExit: () => {},
+      }),
+      { stdin: stdin as never, stdout: stdout as never, patchConsole: false },
+    )
+    let clearCount = 0
+    engine.setScreenClearer(() => {
+      clearCount += 1
+      inst.clear()
+      chunks.length = 0
+    })
+
+    try {
+      await engine.start({})
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const initial = stripAnsi(chunks.join(''))
+      expect(initial).toContain('qwen · 标准模式')
+      expect(clearCount).toBe(0)
+
+      // Switching via /preset on a blank session must clear & replay the header with the new mode name.
+      await engine.submit('/preset nosub')
+      await new Promise(resolve => setTimeout(resolve, 60))
+      expect(clearCount).toBe(1)
+      const afterBlankSwitch = stripAnsi(chunks.join(''))
+      expect(afterBlankSwitch).toContain('qwen · 标准模式（无子代理）')
+      expect(afterBlankSwitch).toContain('Mode set to 标准模式（无子代理） (nosub)')
+      expect(afterBlankSwitch).not.toMatch(/qwen · 标准模式(?!（)/)
+
+      // Resuming a started session updates the header to the resumed session's preset & title.
+      setTurnCount(2)
+      await engine.resume('session-web-cordis')
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const afterResume = stripAnsi(chunks.join(''))
+      expect(afterResume).toContain('qwen · 创造模式')
+      expect(afterResume).toContain('Web Creator Session')
+
+      // Switching preset on a started session opens a fresh conversation whose header shows the new preset, not the old one.
+      await engine.submit('/preset ptc')
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const afterStartedSwitch = stripAnsi(chunks.join(''))
+      expect(afterStartedSwitch).toContain('qwen · PTC 模式')
+      expect(afterStartedSwitch).not.toContain('qwen · 创造模式')
+      expect(afterStartedSwitch).not.toContain('Web Creator Session')
+    } finally {
+      inst.unmount()
+      engine.dispose()
+    }
+  })
 })
 
 describe('App PresetPicker interaction', () => {

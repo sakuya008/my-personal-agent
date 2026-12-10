@@ -1020,14 +1020,14 @@ export class TuiEngine {
   }
 
   /** Clear the terminal scrollback and reset `<Static>` transcript state for a clean view switch. */
-  private resetTranscript(): void {
+  private resetTranscript(patch: Partial<TuiState> = {}): void {
     this.viewEpoch += 1
     this.turnSeq = 0
     this.screenClearer?.()
+    const baseDone: Item[] = [{ kind: 'header', id: `header-${this.viewEpoch}` }]
+    const extraDone = patch.done === undefined ? [] : patch.done.filter(item => item.kind !== 'header')
     this.set({
-      viewEpoch: this.viewEpoch,
       currentTurn: 0,
-      done: [{ kind: 'header', id: `header-${this.viewEpoch}` }],
       live: [],
       stream: null,
       todos: [],
@@ -1037,8 +1037,26 @@ export class TuiEngine {
       contextUsage: null,
       images: [],
       imageViewer: null,
+      ...patch,
+      viewEpoch: this.viewEpoch,
+      done: [...baseDone, ...extraDone],
     })
     this.lastChanges = null
+  }
+
+  /** Clear the terminal scrollback and replay `<Static>` with the current transcript so `<Header>` reflects updated metadata. */
+  private replayTranscript(patch: Partial<TuiState> = {}): void {
+    this.viewEpoch += 1
+    this.screenClearer?.()
+    const baseDone = patch.done ?? this.state.done
+    const done = baseDone.map(item =>
+      item.kind === 'header' ? { kind: 'header' as const, id: `header-${this.viewEpoch}` } : item,
+    )
+    this.set({
+      ...patch,
+      viewEpoch: this.viewEpoch,
+      done,
+    })
   }
 
   /** Refresh live count of MCP servers with errors or pending credentials/authorization. */
@@ -1091,13 +1109,29 @@ export class TuiEngine {
     this.attemptOutputTokens = 0
     this.attemptEstimatedTokens = 0
     this.attemptHasUsage = false
-    if (announce && (this.state.done.length > 1 || this.state.sessionId !== '')) {
-      this.resetTranscript()
-    }
     const selection = this.selectedModel ?? this.ctx.get('agentDefaultModel')?.currentSelection()
     const resolvedPreset = await this.resolvePresetForNewSession(presetOverride)
     this.stagedPreset = resolvedPreset?.id
-    this.set({
+    const nextModel = selection?.model ?? this.state.model
+    const nextEffort = selection?.reasoningEffort
+    const nextPresetId = resolvedPreset?.id ?? null
+    const nextPresetLabel = resolvedPreset?.label ?? null
+    const nextSubagents = resolvedPreset === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(resolvedPreset.id)
+    const shouldReset = announce && (this.state.done.length > 1 || this.state.sessionId !== '')
+    const headerChanged = nextModel !== this.state.model
+      || nextEffort !== this.state.effort
+      || nextPresetLabel !== this.state.agentPresetLabel
+      || nextSubagents !== this.state.subagentsEnabled
+      || this.state.sessionTitle !== ''
+    const announceNotice: Item | undefined = announce
+      ? {
+          kind: 'notice',
+          id: `n${randomUUID()}`,
+          tone: 'info',
+          text: `New conversation${resolvedPreset === null ? '' : ` · ${resolvedPreset.label}`}`,
+        }
+      : undefined
+    const patch: Partial<TuiState> = {
       sessionId: '',
       sessionTitle: '',
       busy: false,
@@ -1117,17 +1151,29 @@ export class TuiEngine {
       todos: [],
       jobs: [],
       provider: selection?.provider ?? this.state.provider,
-      model: selection?.model ?? this.state.model,
-      effort: selection?.reasoningEffort,
+      model: nextModel,
+      effort: nextEffort,
       mode: this.state.mode ?? this.defaultMode(),
-      agentPreset: resolvedPreset?.id ?? null,
-      agentPresetLabel: resolvedPreset?.label ?? null,
+      agentPreset: nextPresetId,
+      agentPresetLabel: nextPresetLabel,
       agentPresetLocked: false,
-      subagentsEnabled: resolvedPreset === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(resolvedPreset.id),
-    })
-    if (announce) {
-      const modeSuffix = resolvedPreset === null ? '' : ` · ${resolvedPreset.label}`
-      this.notice('info', `New conversation${modeSuffix}`)
+      subagentsEnabled: nextSubagents,
+    }
+    if (shouldReset) {
+      this.resetTranscript({
+        ...patch,
+        ...(announceNotice === undefined ? {} : { done: [announceNotice] }),
+      })
+    } else if (headerChanged) {
+      this.replayTranscript({
+        ...patch,
+        ...(announceNotice === undefined ? {} : { done: [...this.state.done, announceNotice] }),
+      })
+    } else {
+      this.set({
+        ...patch,
+        ...(announceNotice === undefined ? {} : { done: [...this.state.done, announceNotice] }),
+      })
     }
   }
 
@@ -1197,6 +1243,7 @@ export class TuiEngine {
     const existingLive = agents.get(sessionId)
     let agent: Agent
     let handleDispose: (() => Promise<void>) | undefined
+    let fallbackNotice: string | undefined
     if (existingLive !== undefined) {
       agent = existingLive
     } else {
@@ -1214,7 +1261,7 @@ export class TuiEngine {
       }
       agent = handle.agent
       handleDispose = handle.dispose
-      if (composition.fallbackNotice !== undefined) this.notice('warn', composition.fallbackNotice)
+      fallbackNotice = composition.fallbackNotice
     }
     const title = await this.ctx.get('sessionQuery')?.readTitle(sessionId).catch(() => undefined)
     if (token !== this.resumeToken) {
@@ -1222,15 +1269,48 @@ export class TuiEngine {
       return
     }
     if (prevId !== null && prevId !== agent.id) this.previousSessionId = prevId
-    const shouldClear = options.clearScreen ?? (this.state.done.length > 1 || prevId !== null)
-    if (shouldClear) this.resetTranscript()
     const targetCwd = agent.session.header.cwd ?? this.state.cwd
-    if (targetCwd !== this.state.cwd) this.set({ cwd: targetCwd })
+    const currentModel = agent.model.current()
+    const nextModel = currentModel?.model ?? this.state.model
+    const nextEffort = currentModel?.reasoningEffort
+    const nextPresetId = this.activePresetIdFor(agent)
+    const nextPresetLabel = this.labelForPreset(nextPresetId)
+    const nextSubagents = nextPresetId === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(nextPresetId)
+    const titleService = (this.ctx as unknown as { get(name: string): unknown }).get('sessionTitle') as SessionTitleLike | undefined
+    const serviceTitle = titleService?.get?.(agent.session)?.title
+    const nextTitle = serviceTitle !== undefined && serviceTitle !== '' ? serviceTitle : (title?.title ?? '')
+    const headerChanged = targetCwd !== this.state.cwd
+      || nextModel !== this.state.model
+      || nextEffort !== this.state.effort
+      || nextPresetLabel !== this.state.agentPresetLabel
+      || nextSubagents !== this.state.subagentsEnabled
+      || nextTitle !== this.state.sessionTitle
+    const shouldClear = options.clearScreen ?? (this.state.done.length > 1 || prevId !== null)
+    const shouldRemountStatic = shouldClear || headerChanged
+    const nextEpoch = shouldRemountStatic ? this.viewEpoch + 1 : this.viewEpoch
+    this.viewEpoch = nextEpoch
+    if (shouldClear) {
+      this.turnSeq = 0
+      this.lastChanges = null
+      this.state = { ...this.state, images: [], imageViewer: null }
+    }
+    if (targetCwd !== this.state.cwd) {
+      this.state = { ...this.state, cwd: targetCwd }
+    }
 
     // Replay committed history in one batch BEFORE calling `adopt(agent)` so live `session/event`
     // emissions cannot interleave and duplicate transcript items.
+    const baseDone: Item[] = shouldClear
+      ? [{ kind: 'header', id: `header-${nextEpoch}` }]
+      : shouldRemountStatic
+        ? this.state.done.map(item => item.kind === 'header' ? { kind: 'header' as const, id: `header-${nextEpoch}` } : item)
+        : [...this.state.done]
     const label = title?.title !== undefined && title.title !== '' ? `${title.title} (${id.slice(0, 16)})` : id
-    const replayedDone: Item[] = [...this.state.done, { kind: 'notice', id: `n${randomUUID()}`, tone: 'info', text: `Switched to ${label}` }]
+    const replayedDone: Item[] = [
+      ...baseDone,
+      ...(fallbackNotice === undefined ? [] : [{ kind: 'notice' as const, id: `n${randomUUID()}`, tone: 'warn' as const, text: fallbackNotice }]),
+      { kind: 'notice', id: `n${randomUUID()}`, tone: 'info', text: `Switched to ${label}` },
+    ]
     let replayedLive: Item[] = []
     let replayedTodos: readonly TodoItem[] = []
     for (const event of agent.session.snapshotEvents()) {
@@ -1304,11 +1384,17 @@ export class TuiEngine {
       }
       replayedLive = []
     }
+    if (shouldRemountStatic) this.screenClearer?.()
     this.agentDispose = handleDispose
-    this.adopt(agent, { done: replayedDone, live: replayedLive, todos: replayedTodos, currentTurn: this.turnSeq })
-    if (title?.title !== undefined && title.title !== '' && this.state.sessionTitle === '') {
-      this.set({ sessionTitle: title.title })
-    }
+    this.adopt(agent, {
+      done: replayedDone,
+      live: replayedLive,
+      todos: replayedTodos,
+      currentTurn: this.turnSeq,
+      ...(shouldRemountStatic ? { viewEpoch: nextEpoch } : {}),
+      sessionTitle: nextTitle,
+      resetWork: shouldClear,
+    })
   }
 
   /** Stored Sessions recorded in the working directory (or all directories), newest first. */
@@ -1906,8 +1992,10 @@ export class TuiEngine {
    * @param effort - chosen reasoning effort id.
    */
   selectModel(choice: ModelChoice | undefined, effort?: ReasoningEffortId): void {
-    this.set({ modelChoices: null })
-    if (choice === undefined) return
+    if (choice === undefined) {
+      this.set({ modelChoices: null })
+      return
+    }
     const nextEffort = effort !== undefined && choice.efforts.includes(effort)
       ? effort
       : (choice.efforts.length === 0 ? undefined : (this.state.effort !== undefined && choice.efforts.includes(this.state.effort as ReasoningEffortId) ? this.state.effort as ReasoningEffortId : choice.efforts.at(-1)))
@@ -1918,12 +2006,23 @@ export class TuiEngine {
     }
     this.selectedModel = selection
     if (this.agent !== undefined) this.agent.model.select(selection)
-    this.set({
+    const headerChanged = choice.model !== this.state.model || nextEffort !== this.state.effort
+    const isBlank = this.agent === undefined || this.isAgentBlank(this.agent)
+    const notice: Item = {
+      kind: 'notice',
+      id: `n${randomUUID()}`,
+      tone: 'ok',
+      text: `Model set to ${choice.model}${nextEffort === undefined ? '' : ` · ${nextEffort}`}`,
+    }
+    const patch: Partial<TuiState> = {
+      modelChoices: null,
       provider: choice.provider,
       model: choice.model,
       effort: nextEffort,
-    })
-    this.notice('ok', `Model set to ${choice.model}${nextEffort === undefined ? '' : ` · ${nextEffort}`}`)
+      done: [...this.state.done, notice],
+    }
+    if (headerChanged && isBlank) this.replayTranscript(patch)
+    else this.set(patch)
     const token = ++this.modelInfoToken
     this.modelContextWindow = undefined
     void this.ctx.get('llm')?.resolveModelInfo(choice.provider, choice.model).then((info) => {
@@ -2099,28 +2198,39 @@ export class TuiEngine {
    * @param choice - chosen preset entry, or undefined to cancel.
    */
   async selectPreset(choice: PresetChoice | undefined): Promise<void> {
-    this.set({ presetChoices: null })
-    if (choice === undefined) return
+    if (choice === undefined) {
+      this.set({ presetChoices: null })
+      return
+    }
     if (choice.broken !== undefined) {
+      this.set({ presetChoices: null })
       this.notice('error', `Cannot switch to ${choice.label} (${choice.id}): ${choice.broken}`)
       return
     }
     if (this.state.busy) {
+      this.set({ presetChoices: null })
       this.notice('warn', 'Wait for the current turn to finish before switching Agent modes.')
       return
     }
     if (this.agent === undefined) {
+      const nextSubagents = this.presetSupportsSubagents(choice.id)
+      const headerChanged = choice.label !== this.state.agentPresetLabel || nextSubagents !== this.state.subagentsEnabled
       this.stagedPreset = choice.id
-      this.set({
+      const notice: Item = { kind: 'notice', id: `n${randomUUID()}`, tone: 'ok', text: `Mode set to ${choice.label} (${choice.id})` }
+      const patch: Partial<TuiState> = {
+        presetChoices: null,
         agentPreset: choice.id,
         agentPresetLabel: choice.label,
         agentPresetLocked: false,
-        subagentsEnabled: this.presetSupportsSubagents(choice.id),
-      })
-      this.notice('ok', `Mode set to ${choice.label} (${choice.id})`)
+        subagentsEnabled: nextSubagents,
+        done: [...this.state.done, notice],
+      }
+      if (headerChanged) this.replayTranscript(patch)
+      else this.set(patch)
       return
     }
     if (this.isAgentBlank(this.agent)) {
+      this.set({ presetChoices: null })
       const presets = this.ctx.get('agentPresets')
       if (presets === undefined) {
         this.notice('error', 'Agent preset registry is not available.')
@@ -2128,21 +2238,27 @@ export class TuiEngine {
       }
       try {
         await presets.select(this.agent, choice.id)
+        const nextSubagents = this.presetSupportsSubagents(choice.id)
+        const headerChanged = choice.label !== this.state.agentPresetLabel || nextSubagents !== this.state.subagentsEnabled
         this.stagedPreset = choice.id
         this.cachedCommandsResult = undefined
         this.cachedCommandsAgent = undefined
-        this.set({
+        const notice: Item = { kind: 'notice', id: `n${randomUUID()}`, tone: 'ok', text: `Mode set to ${choice.label} (${choice.id})` }
+        const patch: Partial<TuiState> = {
           agentPreset: choice.id,
           agentPresetLabel: choice.label,
           agentPresetLocked: false,
-          subagentsEnabled: this.presetSupportsSubagents(choice.id),
-        })
-        this.notice('ok', `Mode set to ${choice.label} (${choice.id})`)
+          subagentsEnabled: nextSubagents,
+          done: [...this.state.done, notice],
+        }
+        if (headerChanged) this.replayTranscript(patch)
+        else this.set(patch)
       } catch (error: unknown) {
         this.reportError(error)
       }
       return
     }
+    this.set({ presetChoices: null })
     if (choice.id === this.state.agentPreset) {
       this.notice('info', `Already in ${choice.label} (${choice.id}).`)
       return
@@ -2435,6 +2551,15 @@ export class TuiEngine {
     return { ...selection }
   }
 
+  private activePresetIdFor(agent: Agent): string | null {
+    const agentPresets = this.ctx.get('agentPresets')
+    return agentPresets?.presetForSession(agent.session)
+      ?? agentPresets?.composedPreset(agent.ctx)
+      ?? this.stagedPreset
+      ?? this.state.agentPreset
+      ?? null
+  }
+
   private adopt(
     agent: Agent,
     override?: {
@@ -2442,6 +2567,9 @@ export class TuiEngine {
       readonly live?: readonly Item[]
       readonly todos?: readonly TodoItem[]
       readonly currentTurn?: number
+      readonly viewEpoch?: number
+      readonly sessionTitle?: string
+      readonly resetWork?: boolean
     },
   ): void {
     this.agent = agent
@@ -2449,23 +2577,20 @@ export class TuiEngine {
     this.cachedCommandsAgent = undefined
     const current = agent.model.current()
     const presets = this.ctx.get('permissionPresets')
-    const agentPresets = this.ctx.get('agentPresets')
-    const activePresetId = agentPresets?.presetForSession(agent.session)
-      ?? agentPresets?.composedPreset(agent.ctx)
-      ?? this.stagedPreset
-      ?? this.state.agentPreset
-      ?? null
+    const activePresetId = this.activePresetIdFor(agent)
     const presetLocked = !this.isAgentBlank(agent)
     const token = ++this.modelInfoToken
     this.modelContextWindow = undefined
     const titleService = (this.ctx as unknown as { get(name: string): unknown }).get('sessionTitle') as SessionTitleLike | undefined
-    const initialTitle = titleService?.get?.(agent.session)?.title ?? ''
+    const serviceTitle = titleService?.get?.(agent.session)?.title
+    const initialTitle = serviceTitle !== undefined && serviceTitle !== '' ? serviceTitle : (override?.sessionTitle ?? '')
     this.jobEventsUnsub?.()
     this.jobEventsUnsub = this.ctx.get('jobs')?.events.subscribe({ owner: agent.session.id }, (jobEvent) => {
       if (this.agent !== agent) return
       if (jobEvent.type !== 'output') this.refreshWorkState()
     })
     this.set({
+      ...(override?.resetWork === true ? { planActive: false, goal: null, jobs: [], contextUsage: null } : {}),
       sessionId: agent.id,
       sessionTitle: initialTitle,
       cwd: agent.session.header.cwd ?? this.state.cwd,
@@ -2479,6 +2604,7 @@ export class TuiEngine {
       subagentsEnabled: activePresetId === null ? this.state.subagentsEnabled : this.presetSupportsSubagents(activePresetId),
       busy: agent.status === 'running',
       live: override?.live ?? [],
+      ...(override?.viewEpoch !== undefined ? { viewEpoch: override.viewEpoch } : {}),
       ...(override?.done !== undefined ? { done: override.done } : {}),
       ...(override?.todos !== undefined ? { todos: override.todos } : {}),
       ...(override?.currentTurn !== undefined ? { currentTurn: override.currentTurn } : {}),
