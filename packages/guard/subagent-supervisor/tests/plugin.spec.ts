@@ -50,6 +50,11 @@ async function harness(config: Record<string, unknown> = {}, waitMs = 50): Promi
     },
   }))
   ctx.tools.register(defineContentToolFixture({ name: 'bash', description: 'b', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
+  // subagent stand-in: publishes the child start before its own call settles, as the real tool does.
+  ctx.tools.register(defineContentToolFixture({ name: 'subagent', description: 's', parameters: {}, async execute() {
+    startChild(ctx)
+    return [{ type: 'text', text: 'started subagent child-1' }]
+  } }))
   const live = await liveConfig(ctx, Supervisor, config)
   const parent = await ctx.agentLoop.create(brandString<SessionId>('lead'), { provider: 'mock', model: 'mock' })
   cleanups.push(async () => { await ctx.fiber.dispose() })
@@ -103,6 +108,15 @@ describe('wait guard wiring', () => {
     expect(resultText(refused)).toContain('- child-1 (')
     const allowed = await call(ctx, parent, 'wait_agent')
     expect(allowed.isError).toBe(false)
+  })
+
+  it('holds the wait that follows a spawn, since spawning is not work of the parent', async () => {
+    const { ctx, parent } = await harness({ watchdog: false })
+    expect((await call(ctx, parent, 'bash')).isError).toBe(false)
+    expect(resultText(await call(ctx, parent, 'subagent'))).toBe('started subagent child-1')
+    const refused = await call(ctx, parent, 'wait_agent')
+    expect(refused.isError).toBe(true)
+    expect(resultText(refused)).toContain('you have done no work of your own since it started')
   })
 
   it('lets the wait through after the parent ran a working tool', async () => {

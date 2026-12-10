@@ -62,8 +62,14 @@ export const SUPERVISOR_DEFAULTS: SupervisorSettings = {
   minOutputChars: 30,
 }
 
-/** Tools whose calls do not count as the parent doing work of its own. */
+/**
+ * Tools whose calls do not count as the parent doing work of its own. The
+ * spawning tools are listed because their call settles after `subagent/start`,
+ * so counting them would excuse every wait that follows a spawn.
+ */
 export const DEFAULT_IDLE_TOOLS: readonly string[] = [
+  'subagent',
+  'subagent_fork',
   'wait_agent',
   'list_agents',
   'send_message',

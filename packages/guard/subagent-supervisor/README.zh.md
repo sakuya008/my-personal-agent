@@ -11,7 +11,7 @@ kind: "package-reference"
 
 一个可选组合包，包含一个 Host 插件和它在 Web **插件**页上的配置页。它跟踪每个父 Agent 的子智能体，在三个时点介入：
 
-1. **防摸鱼（拦截空等）。** 父 Agent 有可独立推进的工作时，它的 `wait_agent` 调用会被拒绝，并返回面向模型的原因。启用 Team 任务板时，只要存在无负责人、`ready` 且 `pending` 的任务就拒绝，原因中列出这些任务并要求认领；剩余任务都被运行中的工作阻塞或已分配后放行。`maxBoardDenials` 限制连续拒绝次数，调用其他工具会重新计数。未启用任务板时，若父 Agent 自子任务启动或上次等待结束后没有调用过自己的工具，就拒绝等待，每个运行中的子智能体最多 `maxNudgesPerChild` 次。匹配 `idleTools` 的工具（如 `wait_agent`、`list_agents`、`send_message`）不算干活。
+1. **防摸鱼（拦截空等）。** 父 Agent 有可独立推进的工作时，它的 `wait_agent` 调用会被拒绝，并返回面向模型的原因。启用 Team 任务板时，只要存在无负责人、`ready` 且 `pending` 的任务就拒绝，原因中列出这些任务并要求认领；剩余任务都被运行中的工作阻塞或已分配后放行。`maxBoardDenials` 限制连续拒绝次数，调用其他工具会重新计数。未启用任务板时，若父 Agent 自子任务启动或上次等待结束后没有调用过自己的工具，就拒绝等待，每个运行中的子智能体最多 `maxNudgesPerChild` 次。匹配 `idleTools` 的工具（如 `subagent`、`wait_agent`、`list_agents`、`send_message`）不算干活；派生工具也在其中，因为它的调用在子智能体启动之后才结束。
 2. **空转巡检。** 父 Agent 的 `wait_agent` 正在执行时，若子智能体运行时间达到 `childCheckIntervalMs` 的整数倍、模型步数达到 `maxChildStepsWarn`、或上下文压缩达到 `maxChildCompactionsWarn` 次，就向父 Agent 收件箱投递一条巡检通知。插入会结束等待，父 Agent 随即可以抽查文件、询问进度或中止子智能体。每次子智能体运行最多 `maxWatchdogAlertsPerChild` 条通知。
 3. **完成验收提醒。** 子智能体运行结束时，父 Agent 收件箱收到一条通知，要求先核实产出的实际内容再接受。通知会标出非 `completed` 的停止原因、空的最终回复、短于 `minOutputChars` 的回复以及上下文压缩。
 

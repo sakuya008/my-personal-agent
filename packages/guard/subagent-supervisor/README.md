@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 An optional bundle with one Host plugin and its settings page on the Web **Plugins** page. It watches the subagents of every parent agent and acts at three points:
 
-1. **Wait guard.** A parent's `wait_agent` call is refused with a model-facing reason while it has independent work. With an enabled Team task board, the call is refused while an unowned `pending` task is `ready`; the reason lists those tasks and asks the parent to claim one. Once every remaining task is blocked by or assigned to running work, waits pass. `maxBoardDenials` caps consecutive refusals, and any other tool call resets the count. Without a task board, a wait is refused when the parent ran no tool of its own since its children started or since its last wait, at most `maxNudgesPerChild` times per running child. Tools matching `idleTools` (such as `wait_agent`, `list_agents`, `send_message`) do not count as work.
+1. **Wait guard.** A parent's `wait_agent` call is refused with a model-facing reason while it has independent work. With an enabled Team task board, the call is refused while an unowned `pending` task is `ready`; the reason lists those tasks and asks the parent to claim one. Once every remaining task is blocked by or assigned to running work, waits pass. `maxBoardDenials` caps consecutive refusals, and any other tool call resets the count. Without a task board, a wait is refused when the parent ran no tool of its own since its children started or since its last wait, at most `maxNudgesPerChild` times per running child. Tools matching `idleTools` (such as `subagent`, `wait_agent`, `list_agents`, `send_message`) do not count as work; the spawning tools are listed because their call settles after the child starts.
 2. **Watchdog.** While a parent's `wait_agent` call is executing, a child that has run for a multiple of `childCheckIntervalMs`, reached `maxChildStepsWarn` model steps, or `maxChildCompactionsWarn` context compactions produces a check-in notice in the parent's inbox. The insertion ends the wait, so the parent can spot-check the child's files, ask for status, or interrupt it. Each child run gets at most `maxWatchdogAlertsPerChild` notices.
 3. **Review reminder.** When a child run ends, the parent's inbox receives a notice asking it to verify the substance of the output before accepting it. The notice flags a non-`completed` stop reason, an empty final reply, a reply shorter than `minOutputChars`, and context compactions.
 
@@ -42,7 +42,7 @@ Every field except `idleTools` is volatile: edits on the bundle page, or in the 
     maxWatchdogAlertsPerChild: 3
     enableReviewReminder: true
     minOutputChars: 30            # 0 turns the short-reply flag off
-    idleTools: [wait_agent, list_agents, send_message, list_subagent_models, team_task_list, team_task_get, todo_write]
+    idleTools: [subagent, subagent_fork, wait_agent, list_agents, send_message, list_subagent_models, team_task_list, team_task_get, todo_write]
 ```
 
 ## Model experience
