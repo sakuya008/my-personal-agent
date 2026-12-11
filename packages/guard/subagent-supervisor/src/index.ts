@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-compaction/types'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ContextFormed } from '@deepseek-ai/dsh-llm'
-import type { PostToolDecision, PreToolDecision } from '@deepseek-ai/dsh-tools'
+import type { PostToolDecision, PreToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { DEFAULT_IDLE_TOOLS, SUPERVISOR_DEFAULTS, type SupervisorSettings } from './fields.ts'
 import { SupervisorCore, type BoardCapacity, type BoardTask, type SupervisorNotice } from './supervisor.ts'
 
@@ -45,6 +45,9 @@ export interface Config {
   maxWatchdogAlertsPerChild: Volatile<number>
   enableReviewReminder: Volatile<boolean>
   minOutputChars: Volatile<number>
+  busyMode: Volatile<boolean>
+  busyWaitSliceMs: Volatile<number>
+  busyMaxHolds: Volatile<number>
   /** Tool-name `*` patterns whose calls do not count as the parent's own work. */
   idleTools: string[]
 }
@@ -64,6 +67,9 @@ export const Config = z.object({
   maxWatchdogAlertsPerChild: count(SUPERVISOR_DEFAULTS.maxWatchdogAlertsPerChild),
   enableReviewReminder: flag(SUPERVISOR_DEFAULTS.enableReviewReminder),
   minOutputChars: count(SUPERVISOR_DEFAULTS.minOutputChars),
+  busyMode: flag(SUPERVISOR_DEFAULTS.busyMode),
+  busyWaitSliceMs: count(SUPERVISOR_DEFAULTS.busyWaitSliceMs),
+  busyMaxHolds: count(SUPERVISOR_DEFAULTS.busyMaxHolds),
   idleTools: z.array(z.string()).default([...DEFAULT_IDLE_TOOLS]),
 })
 
@@ -92,6 +98,9 @@ function readSettings(config: Config): SupervisorSettings {
     maxWatchdogAlertsPerChild: config.maxWatchdogAlertsPerChild.get(),
     enableReviewReminder: config.enableReviewReminder.get(),
     minOutputChars: config.minOutputChars.get(),
+    busyMode: config.busyMode.get(),
+    busyWaitSliceMs: config.busyWaitSliceMs.get(),
+    busyMaxHolds: config.busyMaxHolds.get(),
   }
 }
 
@@ -100,11 +109,24 @@ function outputText(blocks: readonly ContentBlock[] | undefined): string {
   return (blocks ?? []).map(block => block.type === 'text' ? block.text : '').join('\n')
 }
 
-/** Pause between watchdog checks: a quarter of the check interval, bounded. */
+/** Pause between timer checks: a quarter of the shortest active interval, bounded. */
 function tickMs(settings: SupervisorSettings): number {
-  if (settings.childCheckIntervalMs <= 0) return MAX_TICK_MS
-  return Math.min(MAX_TICK_MS, Math.max(MIN_TICK_MS, Math.floor(settings.childCheckIntervalMs / 4)))
+  const intervals = [
+    settings.watchdog ? settings.childCheckIntervalMs : 0,
+    settings.busyMode ? settings.busyWaitSliceMs : 0,
+  ].filter(interval => interval > 0)
+  if (intervals.length === 0) return MAX_TICK_MS
+  return Math.min(MAX_TICK_MS, Math.max(MIN_TICK_MS, Math.floor(Math.min(...intervals) / 4)))
 }
+
+/** Whether a spawn result is the subagent runtime refusing for lack of free slots. */
+function isCapacityRefusal(result: Readonly<ToolExecutionResult>): boolean {
+  if (!result.isError) return false
+  return result.content.some(block => block.type === 'text' && block.text.includes('subagent limit reached'))
+}
+
+/** Spawning tools whose capacity refusals full-effort mode annotates. */
+const SPAWN_TOOLS = new Set(['subagent', 'subagent_fork'])
 
 /**
  * Install the supervisor's listeners and watchdog timer.
@@ -180,7 +202,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   const syncTimer = (): void => {
     const current = settings()
-    if (!core.active || !current.enabled || !current.watchdog) {
+    if (!core.active || !current.enabled || !(current.watchdog || current.busyMode)) {
       stopTimer()
       return
     }
@@ -242,7 +264,19 @@ export function apply(ctx: Context, config: Config): void {
     return decision
   })
 
-  ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+  ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
+    if (exec.agent !== undefined && SPAWN_TOOLS.has(exec.name) && isCapacityRefusal(result)) {
+      const note = core.capacityRefusalNote(exec.agent.id)
+      if (note !== undefined) {
+        const decision = await next()
+        // Leave another policy's block or replacement alone.
+        if (decision.kind !== 'accept' || decision.content !== undefined || Object.hasOwn(decision, 'value')) return decision
+        const content: ContentBlock[] = [...result.content, { type: 'text', text: note }]
+        return decision.additionalContexts === undefined
+          ? { kind: 'accept', content }
+          : { kind: 'accept', content, additionalContexts: decision.additionalContexts }
+      }
+    }
     if (exec.agent !== undefined) {
       if (exec.name === 'wait_agent') {
         const calls = admitted.get(exec.agent.id)

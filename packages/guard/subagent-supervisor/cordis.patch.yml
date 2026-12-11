@@ -15,3 +15,6 @@
         maxWatchdogAlertsPerChild: 3
         enableReviewReminder: true
         minOutputChars: 30
+        busyMode: false
+        busyWaitSliceMs: 120000
+        busyMaxHolds: 2

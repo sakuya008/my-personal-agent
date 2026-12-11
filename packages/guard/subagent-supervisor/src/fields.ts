@@ -31,10 +31,21 @@ export interface SupervisorSettings {
   enableReviewReminder: boolean
   /** A final reply shorter than this is flagged in the review reminder; 0 disables. */
   minOutputChars: number
+  /**
+   * Full-effort mode: keep the parent working instead of waiting. Idle waits are
+   * held after every start and every finished wait (not once per child), long
+   * waits are cut into slices that end with a "find work" notice, and a spawn
+   * refused for lack of slots asks the parent to take the brief over itself.
+   */
+  busyMode: boolean
+  /** Full-effort mode: a wait lasting this long is ended with a "find work" notice; 0 disables slicing. */
+  busyWaitSliceMs: number
+  /** Full-effort mode: consecutive held idle waits before the parent may wait without working; 0 holds none. */
+  busyMaxHolds: number
 }
 
 /** Boolean fields, in settings-page order. */
-export const BOOLEAN_FIELDS = ['enabled', 'waitGuard', 'watchdog', 'enableReviewReminder'] as const
+export const BOOLEAN_FIELDS = ['enabled', 'waitGuard', 'watchdog', 'enableReviewReminder', 'busyMode'] as const
 
 /** Numeric fields with their smallest accepted value, in settings-page order. */
 export const NUMBER_FIELDS = {
@@ -45,6 +56,8 @@ export const NUMBER_FIELDS = {
   maxChildCompactionsWarn: 0,
   maxWatchdogAlertsPerChild: 0,
   minOutputChars: 0,
+  busyWaitSliceMs: 0,
+  busyMaxHolds: 0,
 } as const satisfies Partial<Record<keyof SupervisorSettings, number>>
 
 /** Defaults applied when the profile sets nothing. */
@@ -60,6 +73,9 @@ export const SUPERVISOR_DEFAULTS: SupervisorSettings = {
   maxWatchdogAlertsPerChild: 3,
   enableReviewReminder: true,
   minOutputChars: 30,
+  busyMode: false,
+  busyWaitSliceMs: 120_000,
+  busyMaxHolds: 2,
 }
 
 /**

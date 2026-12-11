@@ -279,6 +279,93 @@ describe('review reminder', () => {
   })
 })
 
+describe('full-effort mode', () => {
+  it('stays off by default', () => {
+    expect(SUPERVISOR_DEFAULTS.busyMode).toBe(false)
+    const { core } = fixture()
+    start(core)
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    expect(core.capacityRefusalNote('lead')).toBeUndefined()
+  })
+
+  it('holds idle waits after every finished wait, not once per child', () => {
+    const { core } = fixture({ busyMode: true, busyMaxHolds: 2 })
+    start(core)
+    for (let round = 0; round < 3; round += 1) {
+      const held = core.evaluateWait('lead')
+      expect(held.kind).toBe('deny')
+      if (held.kind === 'deny') {
+        expect(held.mode).toBe('busy')
+        expect(held.reason).toContain('full-effort mode')
+        expect(held.reason).toContain('take over a brief')
+      }
+      core.workDone('lead')
+      expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+      core.waitStarted('lead')
+      core.waitEnded('lead')
+    }
+  })
+
+  it('lets the wait through after busyMaxHolds holds in a row, and works without waitGuard', () => {
+    const { core } = fixture({ busyMode: true, busyMaxHolds: 2, waitGuard: false })
+    start(core)
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+    const second = core.evaluateWait('lead')
+    expect(second.kind === 'deny' && second.reason).toContain('held 2/2 in a row')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('holds no waits with busyMaxHolds 0', () => {
+    const { core } = fixture({ busyMode: true, busyMaxHolds: 0 })
+    start(core)
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+  })
+
+  it('falls through to the idle check when the task board has nothing claimable', () => {
+    const { core, board } = fixture({ busyMode: true })
+    board.tasks = [task('t1', 'Blocked work', { ready: false })]
+    start(core)
+    const verdict = core.evaluateWait('lead')
+    expect(verdict.kind === 'deny' && verdict.mode).toBe('busy')
+  })
+
+  it('ends a long wait once with a find-work notice', () => {
+    const { core, clock } = fixture({ busyMode: true, busyWaitSliceMs: 120_000, watchdog: false })
+    start(core)
+    core.workDone('lead')
+    core.waitStarted('lead')
+    clock.now += 119_000
+    expect(core.tick()).toEqual([])
+    clock.now += 2_000
+    const [notice, ...rest] = core.tick()
+    expect(rest).toEqual([])
+    expect(notice?.summary).toBe('full-effort: find work')
+    expect(notice?.text).toContain('you have been waiting for 2m 01s while 1 subagent runs')
+    expect(notice?.text).toContain('Subagent slots in use: 1/1.')
+    clock.now += 200_000
+    expect(core.tick()).toEqual([])
+  })
+
+  it('does not slice a wait the parent was let through after conceding', () => {
+    const { core, clock } = fixture({ busyMode: true, busyMaxHolds: 1 })
+    start(core)
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    core.waitStarted('lead')
+    clock.now += 600_000
+    expect(core.tick().filter(notice => notice.summary === 'full-effort: find work')).toEqual([])
+  })
+
+  it('asks the parent to take over a brief refused for lack of slots', () => {
+    const { core } = fixture({ busyMode: true })
+    start(core)
+    const note = core.capacityRefusalNote('lead')
+    expect(note).toContain('every subagent slot is taken')
+    expect(note).toContain('- researcher (')
+  })
+})
+
 describe('formatDuration', () => {
   it.each([[0, '0s'], [42_000, '42s'], [187_000, '3m 07s'], [3_720_000, '1h 02m']])('%d ms renders %s', (ms, text) => {
     expect(formatDuration(ms)).toBe(text)

@@ -10,7 +10,7 @@ export const NS = 'settings.subagentSupervisor'
 export type SupervisorLocaleKey =
   | 'overridden' | 'reset' | 'readOnly' | 'unavailable' | 'save' | 'saving' | 'saveFailed'
   | 'description' | 'invalidCount'
-  | 'sectionGeneral' | 'sectionWait' | 'sectionWatchdog' | 'sectionReview'
+  | 'sectionGeneral' | 'sectionWait' | 'sectionWatchdog' | 'sectionReview' | 'sectionBusy'
   | BooleanField | `${BooleanField}Hint`
   | NumberField | `${NumberField}Hint`
 
@@ -29,6 +29,7 @@ export const en: Record<SupervisorLocaleKey, string> = {
   sectionWait: 'Wait guard',
   sectionWatchdog: 'Watchdog',
   sectionReview: 'Review reminder',
+  sectionBusy: 'Full-effort mode',
   enabled: 'Supervisor on',
   enabledHint: 'Off turns every supervisor check off.',
   waitGuard: 'Hold back idle waits',
@@ -51,6 +52,12 @@ export const en: Record<SupervisorLocaleKey, string> = {
   enableReviewReminderHint: 'The lead is reminded to check the substance of the output before accepting it.',
   minOutputChars: 'Short reply warning (characters)',
   minOutputCharsHint: 'Flag a final reply shorter than this in the review reminder. 0 turns it off.',
+  busyMode: 'Keep the lead working instead of waiting',
+  busyModeHint: 'While subagents run, the lead must work between waits, long waits are cut short with a request to find work, and a spawn refused for lack of slots asks the lead to take the brief over. Costs more lead model steps.',
+  busyWaitSliceMs: 'Wait slice (ms)',
+  busyWaitSliceMsHint: 'End a wait that lasts this long and ask the lead to look for work. 0 turns slicing off.',
+  busyMaxHolds: 'Held waits in a row',
+  busyMaxHoldsHint: 'How many idle waits in a row are refused before the lead may wait without working. Any working tool call or new subagent resets the count.',
 }
 
 /** Simplified Chinese copy. */
@@ -68,6 +75,7 @@ export const zh: Record<SupervisorLocaleKey, string> = {
   sectionWait: '防摸鱼（拦截空等）',
   sectionWatchdog: '空转巡检',
   sectionReview: '完成验收提醒',
+  sectionBusy: '全力模式',
   enabled: '启用监工',
   enabledHint: '关闭后所有监工检查都不生效。',
   waitGuard: '拦截空等',
@@ -90,6 +98,12 @@ export const zh: Record<SupervisorLocaleKey, string> = {
   enableReviewReminderHint: '提醒主智能体先检查产出的实际内容，再标记完成或进入汇总。',
   minOutputChars: '过短回复警告（字符数）',
   minOutputCharsHint: '最终回复短于这个长度时在验收提醒里标出。0 表示关闭。',
+  busyMode: '尽量不让主智能体空等',
+  busyModeHint: '子智能体运行期间：每次等待之间主智能体都必须先干活；等待过久会被打断并要求找活干；子智能体名额已满派不出去时，要求主智能体自己接手这份任务。会多消耗主模型的步数。',
+  busyWaitSliceMs: '单次等待上限（毫秒）',
+  busyWaitSliceMsHint: '一次 wait_agent 持续这么久就打断，要求主智能体找可并行的工作。0 表示不打断。',
+  busyMaxHolds: '连续拦截上限',
+  busyMaxHoldsHint: '主智能体没干活就等待时最多连续拒绝几次，之后放行（并不再打断这次等待）。调用干活的工具或派出新子智能体后重新计数。',
 }
 
 /**

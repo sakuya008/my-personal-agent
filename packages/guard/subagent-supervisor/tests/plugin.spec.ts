@@ -178,6 +178,42 @@ describe('watchdog wiring', () => {
   })
 })
 
+describe('full-effort mode wiring', () => {
+  it('cuts a long wait short with a find-work notice even with the watchdog off', async () => {
+    const { ctx, parent } = await harness({ watchdog: false, busyMode: true, busyWaitSliceMs: 60 }, 3000)
+    startChild(ctx)
+    expect((await call(ctx, parent, 'bash')).isError).toBe(false)
+    const result = await call(ctx, parent, 'wait_agent')
+    expect(resultText(result)).toBe('woke')
+    const [notice] = notices(parent)
+    expect(notice?.summary).toBe('full-effort: find work')
+    const held = await call(ctx, parent, 'wait_agent')
+    expect(held.isError).toBe(true)
+    expect(resultText(held)).toContain('full-effort mode')
+  })
+
+  it('appends a take-over request to a spawn refused for lack of slots', async () => {
+    const { ctx, parent } = await harness({ watchdog: false, busyMode: true })
+    ctx.tools.register(defineContentToolFixture({ name: 'subagent_fork', description: 'f', parameters: {}, async execute() {
+      throw new Error('subagent limit reached (active child limit: 1); wait for an existing child to finish or complete this work with the current agents')
+    } }))
+    startChild(ctx)
+    const refused = await call(ctx, parent, 'subagent_fork')
+    expect(refused.isError).toBe(true)
+    expect(resultText(refused)).toContain('subagent limit reached')
+    expect(resultText(refused)).toContain('start on this brief yourself now')
+  })
+
+  it('leaves a refused spawn untouched when the mode is off', async () => {
+    const { ctx, parent } = await harness({ watchdog: false })
+    ctx.tools.register(defineContentToolFixture({ name: 'subagent_fork', description: 'f', parameters: {}, async execute() {
+      throw new Error('subagent limit reached (active child limit: 1)')
+    } }))
+    startChild(ctx)
+    expect(resultText(await call(ctx, parent, 'subagent_fork'))).not.toContain('full-effort')
+  })
+})
+
 describe('review reminder wiring', () => {
   it('puts a review notice in the parent inbox when a child ends', async () => {
     const { ctx, parent } = await harness({ watchdog: false })

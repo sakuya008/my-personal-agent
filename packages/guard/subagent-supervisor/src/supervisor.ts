@@ -70,7 +70,7 @@ export interface ChildRun extends ChildStart {
 /** Verdict on one `wait_agent` call. */
 export type WaitVerdict =
   | { readonly kind: 'allow' }
-  | { readonly kind: 'deny'; readonly mode: 'board' | 'guard'; readonly reason: string }
+  | { readonly kind: 'deny'; readonly mode: 'board' | 'guard' | 'busy'; readonly reason: string }
 
 /** One message the plugin delivers to a parent. */
 export interface SupervisorNotice {
@@ -90,7 +90,21 @@ interface ParentState {
   lastWorkSeq: number
   /** Consecutive held waits in task-board mode. */
   boardDenials: number
+  /** Full-effort mode: consecutive held idle waits since the parent last worked or started a child. */
+  busyHolds: number
+  /** Full-effort mode: the parent used up its holds without working, so its waits are no longer sliced. */
+  conceded: boolean
+  /** When the oldest in-flight wait began. */
+  waitStartedAt: number
+  /** Full-effort mode: the in-flight wait already received its "find work" notice. */
+  sliced: boolean
 }
+
+/** Kinds of parallel work full-effort mode suggests, in priority order. */
+const BUSY_WORK_IDEAS = 'Do real work now, without touching files a running subagent is writing: '
+  + 'take over a brief you planned to hand to a later subagent (or a slice of it), '
+  + 'verify and fix outputs that already finished, prepare the next phase (scripts, merge and build steps, the outline of the final deliverable), '
+  + 'or research a separate sub-question. Do not invent busywork that does not move the task forward.'
 
 /** Most claimable tasks listed in one held-wait reason. */
 const LISTED_TASKS = 8
@@ -149,6 +163,8 @@ export class SupervisorCore {
     this.runsByChild.set(start.childId, run)
     state.lastStartSeq = ++this.seq
     state.boardDenials = 0
+    state.busyHolds = 0
+    state.conceded = false
   }
 
   /**
@@ -194,6 +210,8 @@ export class SupervisorCore {
     if (state === undefined) return
     state.lastWorkSeq = ++this.seq
     state.boardDenials = 0
+    state.busyHolds = 0
+    state.conceded = false
   }
 
   /**
@@ -201,7 +219,12 @@ export class SupervisorCore {
    * @param parentId - the waiting agent's id.
    */
   waitStarted(parentId: string): void {
-    this.ensure(parentId).waiting += 1
+    const state = this.ensure(parentId)
+    if (state.waiting === 0) {
+      state.waitStartedAt = this.ports.now()
+      state.sliced = false
+    }
+    state.waiting += 1
   }
 
   /**
@@ -242,23 +265,36 @@ export class SupervisorCore {
    * With an enabled task board the call is held while an unowned ready
    * pending task exists, up to `maxBoardDenials` holds in a row; without one
    * it is held when the parent did no work since its children started or its
-   * last wait, up to `maxNudgesPerChild` holds per running child.
+   * last wait, up to `maxNudgesPerChild` holds per running child. In
+   * full-effort mode that per-child budget is replaced by `busyMaxHolds`
+   * holds in a row, renewed by every start and every finished wait, and a
+   * task board with nothing claimable falls through to the same check.
    * @param parentId - the calling agent's id.
    * @returns allow, or deny with the model-facing reason.
    */
   evaluateWait(parentId: string): WaitVerdict {
     const settings = this.ports.settings()
     const state = this.parents.get(parentId)
-    if (!settings.enabled || !settings.waitGuard || state === undefined || state.runs.size === 0) return { kind: 'allow' }
+    if (!settings.enabled || !(settings.waitGuard || settings.busyMode) || state === undefined || state.runs.size === 0) return { kind: 'allow' }
     const runs = [...state.runs.values()]
     const tasks = this.ports.board(parentId)
     if (tasks !== undefined) {
       const claimable = tasks.filter(task => task.status === 'pending' && task.ready && task.ownerId === undefined)
-      if (claimable.length === 0 || state.boardDenials >= settings.maxBoardDenials) return { kind: 'allow' }
-      state.boardDenials += 1
-      return { kind: 'deny', mode: 'board', reason: this.boardReason(parentId, claimable, runs, state.boardDenials, settings.maxBoardDenials) }
+      if (claimable.length > 0 && state.boardDenials < settings.maxBoardDenials) {
+        state.boardDenials += 1
+        return { kind: 'deny', mode: 'board', reason: this.boardReason(parentId, claimable, runs, state.boardDenials, settings.maxBoardDenials) }
+      }
+      if (!settings.busyMode) return { kind: 'allow' }
     }
     if (state.lastWorkSeq > Math.max(state.lastStartSeq, state.lastWaitEndSeq)) return { kind: 'allow' }
+    if (settings.busyMode) {
+      if (state.busyHolds >= settings.busyMaxHolds) {
+        state.conceded = true
+        return { kind: 'allow' }
+      }
+      state.busyHolds += 1
+      return { kind: 'deny', mode: 'busy', reason: this.busyReason(parentId, runs, state.busyHolds, settings.busyMaxHolds) }
+    }
     const eligible = runs.filter(run => run.nudges < settings.maxNudgesPerChild)
     if (eligible.length === 0) return { kind: 'allow' }
     for (const run of eligible) run.nudges += 1
@@ -266,16 +302,21 @@ export class SupervisorCore {
   }
 
   /**
-   * Collect watchdog reports for children of waiting parents and mark them sent.
-   * @returns one notice per reported child.
+   * Collect watchdog reports for children of waiting parents and, in
+   * full-effort mode, "find work" notices for waits that ran one slice, and
+   * mark them sent.
+   * @returns one notice per reported child or sliced wait.
    */
   tick(): SupervisorNotice[] {
     const settings = this.ports.settings()
-    if (!settings.enabled || !settings.watchdog) return []
+    if (!settings.enabled) return []
     const now = this.ports.now()
     const notices: SupervisorNotice[] = []
     for (const [parentId, state] of this.parents) {
       if (state.waiting === 0) continue
+      const slice = this.busySlice(parentId, state, settings, now)
+      if (slice !== undefined) notices.push(slice)
+      if (!settings.watchdog) continue
       for (const run of state.runs.values()) {
         if (run.alerts >= settings.maxWatchdogAlertsPerChild) continue
         const reasons: string[] = []
@@ -340,6 +381,47 @@ export class SupervisorCore {
     }
   }
 
+  /**
+   * Model-facing addition to a spawn refused because every subagent slot is taken.
+   * @param parentId - the spawning agent's id.
+   * @returns the text to append in full-effort mode, otherwise undefined.
+   */
+  capacityRefusalNote(parentId: string): string | undefined {
+    const settings = this.ports.settings()
+    if (!settings.enabled || !settings.busyMode) return undefined
+    const runs = [...(this.parents.get(parentId)?.runs.values() ?? [])]
+    return 'Subagent supervisor (full-effort mode): every subagent slot is taken, so this brief did not start. '
+      + 'Do not wait for a slot to free up: start on this brief yourself now, or on the part of it you can finish quickly, '
+      + 'and hand the remainder to a subagent once a slot is free. Stay clear of files a running subagent is writing.'
+      + (runs.length > 0 ? `\nRunning subagents:\n${this.runningLines(runs)}` : '')
+  }
+
+  private busySlice(parentId: string, state: ParentState, settings: SupervisorSettings, now: number): SupervisorNotice | undefined {
+    if (!settings.busyMode || settings.busyWaitSliceMs <= 0 || state.runs.size === 0) return undefined
+    if (state.conceded || state.sliced || now - state.waitStartedAt < settings.busyWaitSliceMs) return undefined
+    state.sliced = true
+    const runs = [...state.runs.values()]
+    return {
+      parentId,
+      summary: 'full-effort: find work',
+      text: `Subagent supervisor (full-effort mode): you have been waiting for ${formatDuration(now - state.waitStartedAt)} `
+        + `while ${plural(runs.length, 'subagent')} ${runs.length === 1 ? 'runs' : 'run'}.\n`
+        + `Running subagents:\n${this.runningLines(runs)}\n`
+        + this.capacityLine(parentId)
+        + `${BUSY_WORK_IDEAS} `
+        + 'If nothing independent is left, say so in one line and wait again; a subagent completion wakes you immediately.',
+    }
+  }
+
+  private busyReason(parentId: string, runs: readonly ChildRun[], held: number, limit: number): string {
+    return `wait_agent was held by the subagent supervisor (full-effort mode): ${plural(runs.length, 'subagent')} ${runs.length === 1 ? 'is' : 'are'} still running `
+      + 'and you have done no work of your own since your last wait or spawn. Full-effort mode keeps you working in parallel instead of waiting.\n'
+      + `Running subagents:\n${this.runningLines(runs)}\n`
+      + this.capacityLine(parentId)
+      + `${BUSY_WORK_IDEAS} `
+      + `If nothing independent is left, call wait_agent again (held ${held}/${limit} in a row; after that waits pass until you work again).`
+  }
+
   private progress(run: ChildRun, now: number): string {
     return `${formatDuration(now - run.startedAt)}, ${plural(run.steps, 'step')}, ${plural(run.compactions, 'compaction')}`
   }
@@ -377,7 +459,10 @@ export class SupervisorCore {
   private ensure(parentId: string): ParentState {
     let state = this.parents.get(parentId)
     if (state === undefined) {
-      state = { runs: new Map(), waiting: 0, lastStartSeq: 0, lastWaitEndSeq: 0, lastWorkSeq: 0, boardDenials: 0 }
+      state = {
+        runs: new Map(), waiting: 0, lastStartSeq: 0, lastWaitEndSeq: 0, lastWorkSeq: 0, boardDenials: 0,
+        busyHolds: 0, conceded: false, waitStartedAt: 0, sliced: false,
+      }
       this.parents.set(parentId, state)
     }
     return state

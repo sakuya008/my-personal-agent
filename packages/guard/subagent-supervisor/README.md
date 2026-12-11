@@ -14,6 +14,7 @@ An optional bundle with one Host plugin and its settings page on the Web **Plugi
 1. **Wait guard.** A parent's `wait_agent` call is refused with a model-facing reason while it has independent work. With an enabled Team task board, the call is refused while an unowned `pending` task is `ready`; the reason lists those tasks and asks the parent to claim one. Once every remaining task is blocked by or assigned to running work, waits pass. `maxBoardDenials` caps consecutive refusals, and any other tool call resets the count. Without a task board, a wait is refused when the parent ran no tool of its own since its children started or since its last wait, at most `maxNudgesPerChild` times per running child. Tools matching `idleTools` (such as `subagent`, `wait_agent`, `list_agents`, `send_message`) do not count as work; the spawning tools are listed because their call settles after the child starts.
 2. **Watchdog.** While a parent's `wait_agent` call is executing, a child that has run for a multiple of `childCheckIntervalMs`, reached `maxChildStepsWarn` model steps, or `maxChildCompactionsWarn` context compactions produces a check-in notice in the parent's inbox. The insertion ends the wait, so the parent can spot-check the child's files, ask for status, or interrupt it. Each child run gets at most `maxWatchdogAlertsPerChild` notices.
 3. **Review reminder.** When a child run ends, the parent's inbox receives a notice asking it to verify the substance of the output before accepting it. The notice flags a non-`completed` stop reason, an empty final reply, a reply shorter than `minOutputChars`, and context compactions.
+4. **Full-effort mode** (`busyMode`, off by default). For deployments where the lead's model would otherwise sit idle while subagents run. While it is on: an idle `wait_agent` is held after every child start and every finished wait, not once per child, up to `busyMaxHolds` holds in a row (any working tool call or new child resets the count), and a task board with nothing claimable falls through to the same check; a wait that lasts `busyWaitSliceMs` is ended once with a "find work" notice listing the running children; and a `subagent`/`subagent_fork` call refused because every slot is taken gets a request to start on that brief itself. Once the lead uses up its holds without working, its waits pass and are not sliced until it works again, so a lead with genuinely nothing to do is not kept in a loop. The mode works with `waitGuard` off, and its timer runs with `watchdog` off. Expect more lead model steps.
 
 Notices carry the `subagent-supervisor` message source with the `notice` form. They are inserted into the next step without starting a turn; the subagent runtime's own completion message wakes an idle parent.
 
@@ -42,6 +43,9 @@ Every field except `idleTools` is volatile: edits on the bundle page, or in the 
     maxWatchdogAlertsPerChild: 3
     enableReviewReminder: true
     minOutputChars: 30            # 0 turns the short-reply flag off
+    busyMode: false               # full-effort mode
+    busyWaitSliceMs: 120000       # 0 turns wait slicing off
+    busyMaxHolds: 2               # held idle waits in a row in full-effort mode
     idleTools: [subagent, subagent_fork, wait_agent, list_agents, send_message, list_subagent_models, team_task_list, team_task_get, todo_write]
 ```
 

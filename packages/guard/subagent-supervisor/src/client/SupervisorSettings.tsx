@@ -104,6 +104,15 @@ export function SupervisorSettings(props: SupervisorSettingsProps) {
           </div>
         </>
       ))}
+      {section('busy', t('sectionBusy'), (
+        <>
+          <BooleanRow {...row} field="busyMode" />
+          <div className={css.grid}>
+            <NumberRow {...row} field="busyWaitSliceMs" />
+            <NumberRow {...row} field="busyMaxHolds" />
+          </div>
+        </>
+      ))}
     </SettingsForm>
   )
 }
