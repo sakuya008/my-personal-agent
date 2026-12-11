@@ -92,8 +92,10 @@ interface ParentState {
   boardDenials: number
   /** Full-effort mode: consecutive held idle waits since the parent last worked or started a child. */
   busyHolds: number
-  /** Full-effort mode: the parent used up its holds without working, so its waits are no longer sliced. */
+  /** Full-effort mode: the parent used up its holds without working, so its waits pass unheld. */
   conceded: boolean
+  /** Full-effort mode: "find work" notices since the parent last worked or started a child; each doubles the next slice. */
+  idleSlices: number
   /** When the oldest in-flight wait began. */
   waitStartedAt: number
   /** Full-effort mode: the in-flight wait already received its "find work" notice. */
@@ -165,6 +167,7 @@ export class SupervisorCore {
     state.boardDenials = 0
     state.busyHolds = 0
     state.conceded = false
+    state.idleSlices = 0
   }
 
   /**
@@ -212,6 +215,7 @@ export class SupervisorCore {
     state.boardDenials = 0
     state.busyHolds = 0
     state.conceded = false
+    state.idleSlices = 0
   }
 
   /**
@@ -267,8 +271,9 @@ export class SupervisorCore {
    * it is held when the parent did no work since its children started or its
    * last wait, up to `maxNudgesPerChild` holds per running child. In
    * full-effort mode that per-child budget is replaced by `busyMaxHolds`
-   * holds in a row, renewed by every start and every finished wait, and a
-   * task board with nothing claimable falls through to the same check.
+   * holds in a row, renewed by every start and every finished wait; once
+   * they are used up, waits pass until the parent works or starts a child.
+   * A task board with nothing claimable falls through to the same check.
    * @param parentId - the calling agent's id.
    * @returns allow, or deny with the model-facing reason.
    */
@@ -304,7 +309,9 @@ export class SupervisorCore {
   /**
    * Collect watchdog reports for children of waiting parents and, in
    * full-effort mode, "find work" notices for waits that ran one slice, and
-   * mark them sent.
+   * mark them sent. The slice doubles with every notice since the parent
+   * last worked or started a child, so a parent with nothing left to do is
+   * checked at growing intervals instead of being left alone.
    * @returns one notice per reported child or sliced wait.
    */
   tick(): SupervisorNotice[] {
@@ -398,8 +405,9 @@ export class SupervisorCore {
 
   private busySlice(parentId: string, state: ParentState, settings: SupervisorSettings, now: number): SupervisorNotice | undefined {
     if (!settings.busyMode || settings.busyWaitSliceMs <= 0 || state.runs.size === 0) return undefined
-    if (state.conceded || state.sliced || now - state.waitStartedAt < settings.busyWaitSliceMs) return undefined
+    if (state.sliced || now - state.waitStartedAt < settings.busyWaitSliceMs * 2 ** state.idleSlices) return undefined
     state.sliced = true
+    state.idleSlices += 1
     const runs = [...state.runs.values()]
     return {
       parentId,
@@ -409,7 +417,10 @@ export class SupervisorCore {
         + `Running subagents:\n${this.runningLines(runs)}\n`
         + this.capacityLine(parentId)
         + `${BUSY_WORK_IDEAS} `
-        + 'If nothing independent is left, say so in one line and wait again; a subagent completion wakes you immediately.',
+        + (settings.busyMaxHolds > 0 && !state.conceded
+          ? `A wait_agent call made before you do work of your own is held, up to ${plural(settings.busyMaxHolds, 'time')} in a row, so find work before you wait again.`
+          : `If nothing independent is left, wait again: the next check comes after ${formatDuration(settings.busyWaitSliceMs * 2 ** state.idleSlices)}, `
+            + 'and a subagent completion wakes you immediately.'),
     }
   }
 
@@ -419,7 +430,7 @@ export class SupervisorCore {
       + `Running subagents:\n${this.runningLines(runs)}\n`
       + this.capacityLine(parentId)
       + `${BUSY_WORK_IDEAS} `
-      + `If nothing independent is left, call wait_agent again (held ${held}/${limit} in a row; after that waits pass until you work again).`
+      + `If nothing independent is left, call wait_agent again (held ${held}/${limit} in a row; after that waits pass, with check-ins at growing intervals, until you work again).`
   }
 
   private progress(run: ChildRun, now: number): string {
@@ -461,7 +472,7 @@ export class SupervisorCore {
     if (state === undefined) {
       state = {
         runs: new Map(), waiting: 0, lastStartSeq: 0, lastWaitEndSeq: 0, lastWorkSeq: 0, boardDenials: 0,
-        busyHolds: 0, conceded: false, waitStartedAt: 0, sliced: false,
+        busyHolds: 0, conceded: false, idleSlices: 0, waitStartedAt: 0, sliced: false,
       }
       this.parents.set(parentId, state)
     }

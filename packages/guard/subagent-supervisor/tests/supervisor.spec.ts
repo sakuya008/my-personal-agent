@@ -343,18 +343,48 @@ describe('full-effort mode', () => {
     expect(notice?.summary).toBe('full-effort: find work')
     expect(notice?.text).toContain('you have been waiting for 2m 01s while 1 subagent runs')
     expect(notice?.text).toContain('Subagent slots in use: 1/1.')
+    expect(notice?.text).toContain('A wait_agent call made before you do work of your own is held, up to 2 times in a row')
+    expect(notice?.text).not.toContain('wait again; a subagent completion')
     clock.now += 200_000
     expect(core.tick()).toEqual([])
   })
 
-  it('does not slice a wait the parent was let through after conceding', () => {
-    const { core, clock } = fixture({ busyMode: true, busyMaxHolds: 1 })
+  it('keeps checking a parent that conceded, doubling the slice each time until it works', () => {
+    const { core, clock } = fixture({ busyMode: true, busyMaxHolds: 1, busyWaitSliceMs: 120_000, watchdog: false })
     start(core)
     expect(core.evaluateWait('lead').kind).toBe('deny')
     expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    const sliceAfter = (ms: number): string | undefined => {
+      core.waitStarted('lead')
+      clock.now += ms - 1_000
+      expect(core.tick()).toEqual([])
+      clock.now += 1_000
+      const [notice, ...rest] = core.tick()
+      expect(rest).toEqual([])
+      core.waitEnded('lead')
+      return notice?.text
+    }
+    expect(sliceAfter(120_000)).toContain('wait again: the next check comes after 4m 00s')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    expect(sliceAfter(240_000)).toContain('the next check comes after 8m 00s')
+    expect(core.evaluateWait('lead')).toEqual({ kind: 'allow' })
+    expect(sliceAfter(480_000)).toContain('the next check comes after 16m 00s')
+    core.workDone('lead')
+    expect(sliceAfter(120_000)).toContain('is held, up to 1 time in a row')
+    expect(core.evaluateWait('lead').kind).toBe('deny')
+  })
+
+  it('restarts the slice at its base length when a new child starts', () => {
+    const { core, clock } = fixture({ busyMode: true, busyMaxHolds: 0, busyWaitSliceMs: 120_000, watchdog: false })
+    start(core)
     core.waitStarted('lead')
-    clock.now += 600_000
-    expect(core.tick().filter(notice => notice.summary === 'full-effort: find work')).toEqual([])
+    clock.now += 120_000
+    expect(core.tick()).toHaveLength(1)
+    core.waitEnded('lead')
+    start(core, 'run-2', 'child-2', 'writer')
+    core.waitStarted('lead')
+    clock.now += 120_000
+    expect(core.tick().map(notice => notice.summary)).toEqual(['full-effort: find work'])
   })
 
   it('asks the parent to take over a brief refused for lack of slots', () => {

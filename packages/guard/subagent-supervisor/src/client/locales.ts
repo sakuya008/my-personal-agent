@@ -55,9 +55,9 @@ export const en: Record<SupervisorLocaleKey, string> = {
   busyMode: 'Keep the lead busy while subagents work',
   busyModeHint: 'While subagents run: (1) if the lead calls wait_agent without doing any work of its own since its last wait, the call is refused and it is asked to work first; (2) a wait that runs too long is interrupted with a reminder to find work it can do in parallel; (3) when every subagent slot is taken and a new brief cannot start, the lead is asked to start on it itself instead of waiting for a slot. The lead model makes more calls as a result.',
   busyWaitSliceMs: 'Interrupt a wait after (ms)',
-  busyWaitSliceMsHint: 'A wait that lasts this long is interrupted with a reminder to find work. 120000 ms = 2 minutes. 0 never interrupts.',
+  busyWaitSliceMsHint: 'A wait that lasts this long is interrupted with a reminder to find work. Each reminder doubles the next interval until the lead works again. 120000 ms = 2 minutes. 0 never interrupts.',
   busyMaxHolds: 'Most refused waits in a row',
-  busyMaxHoldsHint: 'How many idle waits in a row are refused. After that the lead is taken to have nothing left to do: the wait is allowed and not interrupted. A working tool call or a new subagent resets the count. 0 never refuses.',
+  busyMaxHoldsHint: 'How many idle waits in a row are refused. After that the lead is taken to have nothing left to do: its waits are allowed, and only the doubling reminders interrupt them. A working tool call or a new subagent resets the count. 0 never refuses.',
 }
 
 /** Simplified Chinese copy. */
@@ -101,9 +101,9 @@ export const zh: Record<SupervisorLocaleKey, string> = {
   busyMode: '子智能体干活时，主智能体也不闲着',
   busyModeHint: '开启后，在子智能体运行期间：① 主智能体想调用 wait_agent 干等时，如果自上次等待以来没做过自己的工作，会被拒绝并要求先干活；② 一次等待太久会被打断，提醒它找可以同时做的事；③ 子智能体名额已满、新任务派不出去时，提示主智能体自己先动手做，不要等名额。主模型的调用次数会因此增加。',
   busyWaitSliceMs: '等待多久后打断（毫秒）',
-  busyWaitSliceMsHint: '主智能体一次等待超过这个时长，就打断它并提醒找活干。120000 毫秒 = 2 分钟。填 0 表示从不打断。',
+  busyWaitSliceMsHint: '主智能体一次等待超过这个时长，就打断它并提醒找活干；每提醒一次，下次间隔翻倍，直到它再次干活。120000 毫秒 = 2 分钟。填 0 表示从不打断。',
   busyMaxHolds: '最多连续拒绝几次等待',
-  busyMaxHoldsHint: '主智能体没干活就要等待时，最多连续拒绝这么多次；超过后视为确实没活可干，允许它等，而且这次等待不会再被打断。主智能体调用了干活的工具或派出新子智能体后重新计数。填 0 表示从不拒绝。',
+  busyMaxHoldsHint: '主智能体没干活就要等待时，最多连续拒绝这么多次；超过后视为确实没活可干，允许它等，只按翻倍的间隔打断提醒。主智能体调用了干活的工具或派出新子智能体后重新计数。填 0 表示从不拒绝。',
 }
 
 /**

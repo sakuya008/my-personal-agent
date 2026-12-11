@@ -38,9 +38,12 @@ export interface SupervisorSettings {
    * refused for lack of slots asks the parent to take the brief over itself.
    */
   busyMode: boolean
-  /** Full-effort mode: a wait lasting this long is ended with a "find work" notice; 0 disables slicing. */
+  /**
+   * Full-effort mode: a wait lasting this long is ended with a "find work" notice; each notice since the
+   * parent last worked or started a child doubles the next one; 0 disables slicing.
+   */
   busyWaitSliceMs: number
-  /** Full-effort mode: consecutive held idle waits before the parent may wait without working; 0 holds none. */
+  /** Full-effort mode: consecutive held idle waits before the parent's waits pass until it works again; 0 holds none. */
   busyMaxHolds: number
 }
 
