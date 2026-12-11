@@ -52,12 +52,12 @@ export const en: Record<SupervisorLocaleKey, string> = {
   enableReviewReminderHint: 'The lead is reminded to check the substance of the output before accepting it.',
   minOutputChars: 'Short reply warning (characters)',
   minOutputCharsHint: 'Flag a final reply shorter than this in the review reminder. 0 turns it off.',
-  busyMode: 'Keep the lead working instead of waiting',
-  busyModeHint: 'While subagents run, the lead must work between waits, long waits are cut short with a request to find work, and a spawn refused for lack of slots asks the lead to take the brief over. Costs more lead model steps.',
-  busyWaitSliceMs: 'Wait slice (ms)',
-  busyWaitSliceMsHint: 'End a wait that lasts this long and ask the lead to look for work. 0 turns slicing off.',
-  busyMaxHolds: 'Held waits in a row',
-  busyMaxHoldsHint: 'How many idle waits in a row are refused before the lead may wait without working. Any working tool call or new subagent resets the count.',
+  busyMode: 'Keep the lead busy while subagents work',
+  busyModeHint: 'While subagents run: (1) if the lead calls wait_agent without doing any work of its own since its last wait, the call is refused and it is asked to work first; (2) a wait that runs too long is interrupted with a reminder to find work it can do in parallel; (3) when every subagent slot is taken and a new brief cannot start, the lead is asked to start on it itself instead of waiting for a slot. The lead model makes more calls as a result.',
+  busyWaitSliceMs: 'Interrupt a wait after (ms)',
+  busyWaitSliceMsHint: 'A wait that lasts this long is interrupted with a reminder to find work. 120000 ms = 2 minutes. 0 never interrupts.',
+  busyMaxHolds: 'Most refused waits in a row',
+  busyMaxHoldsHint: 'How many idle waits in a row are refused. After that the lead is taken to have nothing left to do: the wait is allowed and not interrupted. A working tool call or a new subagent resets the count. 0 never refuses.',
 }
 
 /** Simplified Chinese copy. */
@@ -98,12 +98,12 @@ export const zh: Record<SupervisorLocaleKey, string> = {
   enableReviewReminderHint: '提醒主智能体先检查产出的实际内容，再标记完成或进入汇总。',
   minOutputChars: '过短回复警告（字符数）',
   minOutputCharsHint: '最终回复短于这个长度时在验收提醒里标出。0 表示关闭。',
-  busyMode: '尽量不让主智能体空等',
-  busyModeHint: '子智能体运行期间：每次等待之间主智能体都必须先干活；等待过久会被打断并要求找活干；子智能体名额已满派不出去时，要求主智能体自己接手这份任务。会多消耗主模型的步数。',
-  busyWaitSliceMs: '单次等待上限（毫秒）',
-  busyWaitSliceMsHint: '一次 wait_agent 持续这么久就打断，要求主智能体找可并行的工作。0 表示不打断。',
-  busyMaxHolds: '连续拦截上限',
-  busyMaxHoldsHint: '主智能体没干活就等待时最多连续拒绝几次，之后放行（并不再打断这次等待）。调用干活的工具或派出新子智能体后重新计数。',
+  busyMode: '子智能体干活时，主智能体也不闲着',
+  busyModeHint: '开启后，在子智能体运行期间：① 主智能体想调用 wait_agent 干等时，如果自上次等待以来没做过自己的工作，会被拒绝并要求先干活；② 一次等待太久会被打断，提醒它找可以同时做的事；③ 子智能体名额已满、新任务派不出去时，提示主智能体自己先动手做，不要等名额。主模型的调用次数会因此增加。',
+  busyWaitSliceMs: '等待多久后打断（毫秒）',
+  busyWaitSliceMsHint: '主智能体一次等待超过这个时长，就打断它并提醒找活干。120000 毫秒 = 2 分钟。填 0 表示从不打断。',
+  busyMaxHolds: '最多连续拒绝几次等待',
+  busyMaxHoldsHint: '主智能体没干活就要等待时，最多连续拒绝这么多次；超过后视为确实没活可干，允许它等，而且这次等待不会再被打断。主智能体调用了干活的工具或派出新子智能体后重新计数。填 0 表示从不拒绝。',
 }
 
 /**
