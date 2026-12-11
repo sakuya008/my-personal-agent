@@ -1277,7 +1277,7 @@ export function WorkPanel({
         <Text wrap="truncate-end">
           <Text color={theme.beam} bold>◎ Goal</Text>
           <Text color={theme.dim}> ({goal.phase} · round {goal.rounds}/{goal.maxRounds}): </Text>
-          <Text color={theme.text}>{clipPlainCells(goal.objective, Math.max(24, lineBudget - 32))}</Text>
+          <Text color={theme.text}>{clipCells(goal.objective, Math.max(24, lineBudget - 32))}</Text>
         </Text>
       )}
       {subagents.length > 0 && (
@@ -1303,7 +1303,7 @@ export function WorkPanel({
                 const prefixWidth = 4 + displayWidth(nameText)
                 const labelBudget = Math.max(0, lineBudget - prefixWidth - displayWidth(tailText) - 3)
                 const clippedLabel = item.label !== '' && labelBudget >= 6
-                  ? ` · ${clipPlainCells(item.label, labelBudget)}`
+                  ? ` · ${clipCells(item.label, labelBudget)}`
                   : ''
                 return (
                   <Text key={item.id} wrap="truncate-end">
@@ -1354,7 +1354,7 @@ export function WorkPanel({
               <Text color={todo.status === 'completed' ? theme.ok : todo.status === 'in_progress' ? theme.beam : theme.dim}>
                 {todo.status === 'completed' ? '  ✓ ' : todo.status === 'in_progress' ? '  ▸ ' : '  ○ '}
               </Text>
-              <Text color={todo.status === 'completed' ? theme.dim : theme.text}>{todo.content}</Text>
+              <Text color={todo.status === 'completed' ? theme.dim : theme.text}>{clipCells(todo.content, Math.max(16, lineBudget - 4))}</Text>
             </Text>
           ))}
           {todos.length > visibleTodos.length && (
@@ -1365,7 +1365,7 @@ export function WorkPanel({
       {jobs.length > 0 && (
         <Text wrap="truncate-end">
           <Text color={theme.warn} bold>◈ Jobs ({jobs.length}): </Text>
-          <Text color={theme.dim}>{jobs.slice(0, 3).map(job => job.label).join(' · ')}</Text>
+          <Text color={theme.dim}>{clipCells(jobs.slice(0, 3).map(job => clipCells(job.label, 60)).join(' · '), Math.max(16, lineBudget - 14))}</Text>
         </Text>
       )}
     </Box>
