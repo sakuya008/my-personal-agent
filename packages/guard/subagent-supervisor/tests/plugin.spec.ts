@@ -192,6 +192,17 @@ describe('full-effort mode wiring', () => {
     expect(resultText(held)).toContain('full-effort mode')
   })
 
+  it('sends watchdog check-ins to a lead working mid-turn, never to an idle one', async () => {
+    const { ctx, parent } = await harness({ busyMode: true, busyWaitSliceMs: 0, childCheckIntervalMs: 60 })
+    startChild(ctx)
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(notices(parent)).toEqual([])
+    // The lead's turn is simulated: only the status the supervisor reads changes.
+    Object.defineProperty(parent, 'status', { value: 'running', configurable: true })
+    await expect.poll(() => notices(parent).length, { timeout: 2000 }).toBeGreaterThan(0)
+    expect(notices(parent)[0]?.summary).toBe('check on child-1')
+  })
+
   it('appends a take-over request to a spawn refused for lack of slots', async () => {
     const { ctx, parent } = await harness({ watchdog: false, busyMode: true })
     ctx.tools.register(defineContentToolFixture({ name: 'subagent_fork', description: 'f', parameters: {}, async execute() {

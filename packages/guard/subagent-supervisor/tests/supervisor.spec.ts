@@ -14,6 +14,7 @@ interface Fixture {
   settings: SupervisorSettings
   board: { tasks: BoardTask[] | undefined }
   capacity: { value: BoardCapacity | undefined }
+  running: { value: boolean }
 }
 
 function fixture(overrides: Partial<SupervisorSettings> = {}): Fixture {
@@ -21,13 +22,15 @@ function fixture(overrides: Partial<SupervisorSettings> = {}): Fixture {
   const settings = { ...SUPERVISOR_DEFAULTS, ...overrides }
   const board: Fixture['board'] = { tasks: undefined }
   const capacity: Fixture['capacity'] = { value: { running: 1, limit: 1 } }
+  const running: Fixture['running'] = { value: true }
   const core = new SupervisorCore({
     now: () => clock.now,
     settings: () => settings,
     board: () => board.tasks,
     capacity: () => capacity.value,
+    running: () => running.value,
   })
-  return { core, clock, settings, board, capacity }
+  return { core, clock, settings, board, capacity, running }
 }
 
 function start(core: SupervisorCore, runId = 'run-1', childId = 'child-1', label = 'researcher'): void {
@@ -218,6 +221,21 @@ describe('watchdog', () => {
     expect(core.tick()).toEqual([])
   })
 
+  it('in full-effort mode, also reports to a parent working mid-turn, but not to an idle one', () => {
+    const { core, clock, running } = fixture({ busyMode: true, childCheckIntervalMs: 120_000, maxChildCompactionsWarn: 1 })
+    start(core)
+    clock.now += 125_000
+    const [notice, ...rest] = core.tick()
+    expect(rest).toEqual([])
+    expect(notice?.summary).toBe('check on researcher')
+    expect(notice?.text).toContain('it has been running for 2m 05s')
+    running.value = false
+    core.sessionCompacted('child-1')
+    expect(core.tick()).toEqual([])
+    running.value = true
+    expect(core.tick()[0]?.text).toContain('its context was compacted 1 time')
+  })
+
   it('stops reporting once the wait ends or the parent goes idle', () => {
     const { core, clock } = fixture({ childCheckIntervalMs: 1000 })
     start(core)
@@ -254,6 +272,18 @@ describe('review reminder', () => {
     expect(core.active).toBe(false)
   })
 
+  it('keeps the reminder to one line when a short reply is the only warning sign', () => {
+    const { core } = fixture()
+    start(core)
+    const run = core.childEnded('run-1', 'lead')
+    if (run === undefined) throw new Error('run missing')
+    const notice = core.reviewReminder(run, 'completed', 'DONE batch_03 350')
+    expect(notice?.summary).toBe('review researcher (warnings)')
+    expect(notice?.text).toContain('its final reply is only 17 characters')
+    expect(notice?.text).toContain('Verify what it produced')
+    expect(notice?.text).not.toContain('\n')
+  })
+
   it('flags an empty reply and omits warnings for a clean run', () => {
     const { core } = fixture()
     start(core)
@@ -263,6 +293,8 @@ describe('review reminder', () => {
     const clean = core.reviewReminder(run, 'completed', 'x'.repeat(300))
     expect(clean?.summary).toBe('review researcher')
     expect(clean?.text).not.toContain('Warning signs')
+    expect(clean?.text).toBe('Subagent supervisor review gate: researcher finished (0s, 0 steps, 0 compactions). '
+      + 'Verify what it produced (open its files, check they are complete and in the required form) before you mark its task completed or use its result.')
   })
 
   it('returns nothing when reminders are off', () => {

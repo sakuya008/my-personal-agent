@@ -41,6 +41,12 @@ export interface SupervisorPorts {
    * @returns the slots, or undefined when the subagent runtime cannot report them.
    */
   capacity(parentId: string): BoardCapacity | undefined
+  /**
+   * Whether a parent is in the middle of a turn.
+   * @param parentId - the parent agent's id.
+   * @returns true while the agent runs, false when it is idle or gone.
+   */
+  running(parentId: string): boolean
 }
 
 /** A child run reported by `subagent/start`. */
@@ -307,9 +313,10 @@ export class SupervisorCore {
   }
 
   /**
-   * Collect watchdog reports for children of waiting parents and, in
-   * full-effort mode, "find work" notices for waits that ran one slice, and
-   * mark them sent. The slice doubles with every notice since the parent
+   * Collect watchdog reports for children of waiting parents (in full-effort
+   * mode, of every parent in the middle of a turn, since that mode keeps the
+   * parent out of waits) and, in full-effort mode, "find work" notices for
+   * waits that ran one slice, and mark them sent. The slice doubles with every notice since the parent
    * last worked or started a child, so a parent with nothing left to do is
    * checked at growing intervals instead of being left alone.
    * @returns one notice per reported child or sliced wait.
@@ -320,8 +327,9 @@ export class SupervisorCore {
     const now = this.ports.now()
     const notices: SupervisorNotice[] = []
     for (const [parentId, state] of this.parents) {
-      if (state.waiting === 0) continue
-      const slice = this.busySlice(parentId, state, settings, now)
+      const waiting = state.waiting > 0
+      if (!waiting && !(settings.busyMode && this.ports.running(parentId))) continue
+      const slice = waiting ? this.busySlice(parentId, state, settings, now) : undefined
       if (slice !== undefined) notices.push(slice)
       if (!settings.watchdog) continue
       for (const run of state.runs.values()) {
@@ -369,17 +377,29 @@ export class SupervisorCore {
   reviewReminder(run: ChildRun, stopReason: string, output: string): SupervisorNotice | undefined {
     const settings = this.ports.settings()
     if (!settings.enabled || !settings.enableReviewReminder) return undefined
-    const flags: string[] = []
-    if (stopReason !== 'completed') flags.push(`it stopped with "${stopReason}" instead of completing`)
+    // Strong signs earn the full checklist; a short reply alone is often the status line a brief asked for.
+    const strong: string[] = []
+    const weak: string[] = []
+    if (stopReason !== 'completed') strong.push(`it stopped with "${stopReason}" instead of completing`)
     const length = output.trim().length
-    if (length === 0) flags.push('it returned no final text')
-    else if (settings.minOutputChars > 0 && length < settings.minOutputChars) flags.push(`its final reply is only ${plural(length, 'character')}`)
-    if (run.compactions > 0) flags.push(`its context was compacted ${plural(run.compactions, 'time')}, so it may have lost early instructions`)
+    if (length === 0) strong.push('it returned no final text')
+    else if (settings.minOutputChars > 0 && length < settings.minOutputChars) weak.push(`its final reply is only ${plural(length, 'character')}`)
+    if (run.compactions > 0) strong.push(`its context was compacted ${plural(run.compactions, 'time')}, so it may have lost early instructions`)
+    const flags = [...strong, ...weak]
+    const head = `Subagent supervisor review gate: ${run.label} finished (${this.progress(run, this.ports.now())}). `
+      + (flags.length > 0 ? `Warning signs: ${flags.join('; ')}. ` : '')
+    const summary = `review ${run.label}${flags.length > 0 ? ' (warnings)' : ''}`
+    if (strong.length === 0) {
+      return {
+        parentId: run.parentId,
+        summary,
+        text: `${head}Verify what it produced (open its files, check they are complete and in the required form) before you mark its task completed or use its result.`,
+      }
+    }
     return {
       parentId: run.parentId,
-      summary: `review ${run.label}${flags.length > 0 ? ' (warnings)' : ''}`,
-      text: `Subagent supervisor review gate: ${run.label} finished (${this.progress(run, this.ports.now())}). `
-        + (flags.length > 0 ? `Warning signs: ${flags.join('; ')}. ` : '')
+      summary,
+      text: head
         + 'Before you mark its task completed or use its result in your answer, verify the substance of what it actually produced, not only that the output exists or parses:\n'
         + '- open the files it wrote or claims to have written; check they are non-empty and complete, with no truncation, "..." placeholders, or stub sections\n'
         + '- check the language and every section or field the brief required\n'

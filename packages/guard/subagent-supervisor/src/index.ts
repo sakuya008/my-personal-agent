@@ -154,6 +154,7 @@ export function apply(ctx: Context, config: Config): void {
         return undefined
       }
     },
+    running: parentId => liveAgent(parentId)?.status === 'running',
     capacity: (parentId): BoardCapacity | undefined => {
       const subagents = ctx.get('subagents')
       const agent = liveAgent(parentId)
