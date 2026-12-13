@@ -85,20 +85,13 @@
 
 # ── 3. 联网搜索与网页抓取 ─────────────────────────────────────────────────────
 
-# web_search 走 DeepSeek 云端；web_fetch 不限制目标地址。基础版整体移除，模型无法主动访问外网。
-- id: web
-  disabled: true
-
+# web_search 只有 DeepSeek 云端提供方，搜索词会发到 DeepSeek，保持关闭。
+# web_fetch（web、web-fetch-http、tool-web）走本机匿名 HTTP，直接连目标网址、不带凭据，
+# 与 agent 用 bash curl 上网的暴露面相同，因此不在这里禁用。
 - id: web-search-deepseek
   disabled: true
 
 - id: web-deepseek-api
-  disabled: true
-
-- id: web-fetch-http
-  disabled: true
-
-- id: tool-web
   disabled: true
 
 - id: ui-settings-web-search

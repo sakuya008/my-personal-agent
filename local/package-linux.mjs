@@ -130,7 +130,7 @@ async function materializeLinks(staging) {
   }
 }
 
-/** Unused telemetry, DeepSeek cloud, web-fetch, and external-network packages stripped from release payloads. */
+/** Unused telemetry, DeepSeek cloud, DeepSeek web search, and external-network packages stripped from release payloads. */
 const PRUNED_PRIVACY_PACKAGES = [
   'dsh-cli-account',
   'dsh-command-feedback',
@@ -143,11 +143,8 @@ const PRUNED_PRIVACY_PACKAGES = [
   'dsh-plugin-package-inventory-deepseek',
   'dsh-session-log-deepseek',
   'dsh-session-telemetry-otel',
-  'dsh-tool-web',
   'dsh-upstream-skills',
-  'dsh-web',
   'dsh-web-deepseek-api',
-  'dsh-web-fetch-http',
   'dsh-web-search-deepseek',
   'dsh-client-product-analytics',
   'dsh-client-ui-account-notifications',

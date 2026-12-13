@@ -13,7 +13,7 @@
 | 遥测与外发探测 | `dsh-base` 删除 `otel`、`session-telemetry-otel`、`cli-account`、`upstream-skills`；`dsh-web-app` 删除 `desktop-product-telemetry`、`product-analytics`、`mcp-account`、`ui-connector-account`，`ui-plugin-manager` 设 `registryProbeEnabled: false`，`cordis` 预设将 `tool-plugin-market` 设为 `disabled: true`；`dsh-plugin-manager` 默认 `detailNpmFileSources: []`（不再从 jsDelivr/unpkg/npmmirror 拉取未安装插件详情）；`dsh-sdk-minimal` 删除 DeepSeek 接入与上传行，改用本地无密钥 `llm-pi-ai`；模型请求 `User-Agent` 改为 `captura/<version>`（去掉上游仓库 URL 与 profile 后缀） |
 | 反馈 | `dsh-base` 删除 `command-feedback`（`/feedback`），`dsh-web-app` 删除 `message-feedback` 与 `ui-message-feedback`（消息点赞/点踩）：上游的反馈会触发 OTel 整段会话上传，在本 fork 中没有接收方 |
 | 可选插件 | 插件页不再提供语音输入、语音朗读（DeepSeek 云端或 huggingface 模型下载）、自定义插件索引（GitHub）、变更请求（GitHub/GitLab 接口）、思维链翻译（Google/Bing 翻译）、LiveShare（外部 Relay）、连接器（飞书等），以及自动授权审查：已从 `official-bundles` 的 `OPTIONAL_BUNDLES`、`EXTENSION_BUNDLES`、`EXPERIMENTAL_BUNDLES` 中删除，且打包器会在发布产物中剔除所有已禁用的隐私/外连包 |
-| 网页工具 | `dsh-base` 删除 `web`、`web-fetch-http`、`tool-web`；`standard`、`ptc`、`cordis` 预设删除 `tool-web`；模型没有 `web_search` / `web_fetch` |
+| 网页工具 | `dsh-base` 只挂载本机匿名抓取：`web`（`fetchProvider: http`）、`web-fetch-http`（`User-Agent: captura`）与 `tool-web`（`search: false`），模型有 `web_fetch`、没有 `web_search`；两个 DeepSeek 搜索提供方（`web-search-deepseek`、`web-deepseek-api`）已删除；`standard`、`ptc`、`cordis` 预设不再各自挂载 `tool-web`，由 `dsh-base` 的主机行提供 |
 | Web 界面 | `dsh-web-app` 删除 `ui-settings-account`、`ui-account-notifications`、`ui-settings-session-log`、`ui-settings-web-search`、`ui-brand-official` |
 | 品牌 | 侧栏、首屏、标签页图标与 PWA 图标改用 `BrandMark`（`ui-primitives`）：一束中子沿对角线击穿实心圆形癌细胞（同心圆细胞核），由 [`icon/gen-mark.py`](icon/gen-mark.py) 生成；去掉首屏鲸鱼动画、DeepSeek 标语与"预览版"徽章；界面文案中的 DSH / DeepSeek Harness 改为产品名；PWA 清单与 `index.html` 改名 |
 | 模型可见身份 | 系统提示词身份行改为 `You are an AI agent named "Captura".`；创造模式开发上下文与 `cordis` 预设同步改名 |
@@ -68,7 +68,7 @@ systemctl --user disable --now my-personal-agent && systemctl --user enable --no
 
 | 文件 | 作用 |
 |---|---|
-| [`home.cordis.patch.yml`](home.cordis.patch.yml) | home 级 patch：禁用所有遥测、数据上传、DeepSeek 云端账号/模型、联网搜索与抓取、自动下载 |
+| [`home.cordis.patch.yml`](home.cordis.patch.yml) | home 级 patch：禁用所有遥测、数据上传、DeepSeek 云端账号/模型、DeepSeek 联网搜索、自动下载 |
 | [`bin/cap`](bin/cap) | fork 的默认 CLI 启动器：终端 `cap` 命令与常驻服务共用（`bin/dsh` 软链指向它） |
 | [`icon/gen-mark.py`](icon/gen-mark.py) | 品牌标志生成器（Web 版与状态栏版） |
 | [`omarchy-plugin/`](omarchy-plugin) | Omarchy 状态栏组件的源副本 |
@@ -86,10 +86,12 @@ systemctl --user disable --now my-personal-agent && systemctl --user enable --no
 | 云端账号与模型 | `deepseek-account`、`deepseek-auth`、`cli-account`、`mcp-account` | DeepSeek 账号；登录后轮询 `harness.deepseek.com` 通知 |
 | | `llm-deepseek`、`llm-deepseek-account` | DeepSeek 官方模型路由 |
 | | `ui-account-notifications`、`ui-settings-account`、`ui-connector-account`、`ui-settings-session-log` | 对应的 Web 界面 |
-| 联网工具 | `web`、`web-search-deepseek`、`web-deepseek-api`、`web-fetch-http`、`tool-web`、`ui-settings-web-search` | `web_search`（DeepSeek 云端）与 `web_fetch`（不限目标地址） |
+| 联网搜索 | `web-search-deepseek`、`web-deepseek-api`、`ui-settings-web-search` | `web_search`（搜索词发往 DeepSeek 云端） |
 | 自动下载 | `upstream-skills` | 连接器注册时从 GitHub 下载技能归档 |
 
-`disabled: true` 让插件根本不被导入。home 层排在每个 profile 自己的 patch 之后，因此对所有 profile 生效，Web 设置页也无法重新打开。各预设内部的 `tool-web` 行依赖已禁用的全局 `web` 服务，因此不会激活。
+`disabled: true` 让插件根本不被导入。home 层排在每个 profile 自己的 patch 之后，因此对所有 profile 生效，Web 设置页也无法重新打开。
+
+`web_fetch`（`web`、`web-fetch-http`、`tool-web`）不在禁用之列：它由本机直接连接模型给出的网址，不带凭据、不经过第三方，与 agent 用 bash 的 curl 上网暴露面相同。它不限制目标地址，可以访问回环与内网主机，调用前也不请求确认。
 
 会话、附件、设置与凭据仍按上游默认存放在 `$DSH_HOME`（默认 `~/.dsh`）下。反馈只写入本地会话日志，其唯一上传通道 OTel 已禁用。模型路由（例如远程台式机上的 OpenAI 兼容服务）在各 profile 自己的 `cordis.patch.yml` 中配置。
 

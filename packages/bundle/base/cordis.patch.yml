@@ -424,6 +424,27 @@
         restartCountAfter: [wait_agent, job_output, ask_user_question]
         argumentsPreviewChars: 500
 
+    # web_fetch only: the anonymous local fetcher (http) connects straight to
+    # the requested URL, without credentials and through no third party.
+    # web_search has no local provider (both shipped search providers send
+    # queries to DeepSeek), so tool-web registers fetch alone. The
+    # User-Agent names the product without the upstream repository URL.
+    - id: web
+      name: '@deepseek-ai/dsh-web'
+      config:
+        fetchProvider: http
+
+    - id: web-fetch-http
+      name: '@deepseek-ai/dsh-web-fetch-http'
+      config:
+        userAgent: captura
+
+    - id: tool-web
+      name: '@deepseek-ai/dsh-tool-web'
+      config:
+        search: false
+        fetch: true
+
     - id: mcp-resources
       name: '@deepseek-ai/dsh-mcp-resources'
 
